@@ -1,6 +1,7 @@
 """Tests for the ob CLI — argument parsing, output formatting, and integration."""
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -165,6 +166,40 @@ class TestDoctorCommand:
     def test_no_args(self):
         args = parse(["doctor"])
         assert args.command == "doctor"
+
+
+class TestStaticCompletion:
+    @pytest.mark.parametrize("shell", ("bash", "zsh", "tcsh"))
+    def test_root_completion_renders_live_commands_without_service_access(
+        self,
+        shell: str,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def unexpected_access(*_args: object, **_kwargs: object) -> None:
+            pytest.fail("completion must not access configuration or a service")
+
+        monkeypatch.setattr(cli_main, "call_tool", unexpected_access)
+        monkeypatch.setattr(cli_main, "login", unexpected_access)
+        monkeypatch.setattr(cli_main, "logout", unexpected_access)
+        monkeypatch.setattr(cli_main, "oauth_status", unexpected_access)
+        monkeypatch.setattr(cli_main, "PostgresDataLayer", unexpected_access)
+        monkeypatch.setattr(cli_main, "run_server", unexpected_access)
+        monkeypatch.setattr(sys, "argv", ["ob", "--print-completion", shell])
+
+        with pytest.raises(SystemExit) as exited:
+            cli_main.main()
+
+        assert exited.value.code == 0
+        completion = capsys.readouterr().out
+        assert "ob" in completion
+        assert "search" in completion
+
+    def test_root_completion_rejects_unsupported_shell(self) -> None:
+        with pytest.raises(SystemExit) as exited:
+            parse(["--print-completion", "fish"])
+
+        assert exited.value.code == 2
 
 
 class TestLearningsCommand:

@@ -16,6 +16,7 @@ dependencies = [
     "bcrypt>=4.0.0",
     "tree-sitter-language-pack>=1.6.2,<1.6.3",
     "imapclient>=2.3.1",
+    "shtab==1.11.0",
 ]
 
 [dependency-groups]
