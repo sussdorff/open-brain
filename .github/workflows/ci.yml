@@ -24,6 +24,9 @@ jobs:
 
       - name: Install dependencies
         working-directory: python
+        env:
+          UV_INDEX_COGNOVIS_USERNAME: malte
+          UV_INDEX_COGNOVIS_PASSWORD: ${{ secrets.PACKAGE_REGISTRY_READ_TOKEN }}
         run: uv sync --dev
 
       - name: Run tests (no integration)

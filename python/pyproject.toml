@@ -3,6 +3,7 @@ name = "open-brain"
 version = "0.33.0"
 requires-python = ">=3.14"
 dependencies = [
+    "cognovis-cli-provenance==2026.8.23",
     "mcp[cli]>=2.0.0,<3",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
@@ -18,6 +19,14 @@ dependencies = [
     "imapclient>=2.3.1",
     "shtab==1.11.0",
 ]
+
+[[tool.uv.index]]
+name = "cognovis"
+url = "https://git.cognovis.de/api/packages/cognovis/pypi/simple"
+explicit = true
+
+[tool.uv.sources]
+cognovis-cli-provenance = { index = "cognovis" }
 
 [dependency-groups]
 dev = [

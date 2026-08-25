@@ -202,6 +202,56 @@ class TestStaticCompletion:
         assert exited.value.code == 2
 
 
+class TestBuildIdentity:
+    def test_version_reports_before_any_service_access(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def unexpected_access(*_args: object, **_kwargs: object) -> None:
+            pytest.fail("version must not access configuration or a service")
+
+        monkeypatch.setattr(cli_main, "call_tool", unexpected_access)
+        monkeypatch.setattr(cli_main, "login", unexpected_access)
+        monkeypatch.setattr(cli_main, "logout", unexpected_access)
+        monkeypatch.setattr(cli_main, "oauth_status", unexpected_access)
+        monkeypatch.setattr(cli_main, "PostgresDataLayer", unexpected_access)
+        monkeypatch.setattr(cli_main, "run_server", unexpected_access)
+        monkeypatch.setattr(sys, "argv", ["ob", "--version"])
+
+        with pytest.raises(SystemExit) as exited:
+            cli_main.main()
+
+        assert exited.value.code == 0
+        assert capsys.readouterr().out.startswith("ob ")
+
+    def test_version_reports_unknown_identity_without_metadata(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from cognovis_cli_provenance import identity
+
+        monkeypatch.setattr(
+            identity,
+            "build_identity",
+            lambda _distribution: identity.BuildIdentity(
+                package="open-brain",
+                version="0+unknown",
+                commit=None,
+                source=None,
+                editable=False,
+            ),
+        )
+        monkeypatch.setattr(sys, "argv", ["ob", "--version"])
+
+        with pytest.raises(SystemExit) as exited:
+            cli_main.main()
+
+        assert exited.value.code == 0
+        assert capsys.readouterr().out == "ob 0+unknown (unknown source)\n"
+
+
 class TestLearningsCommand:
     def test_analyze_defaults(self):
         args = parse(["learnings", "analyze"])

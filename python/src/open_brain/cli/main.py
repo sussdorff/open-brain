@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterator, NoReturn
 
 import shtab
+from cognovis_cli_provenance import add_version_argument
 
 from open_brain.cli.client import MCPError, _get_server_url, call_tool
 from open_brain.cli.oauth import OAuthError, login, logout, oauth_status
@@ -1379,6 +1380,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="json_output",
         help="Output machine-readable JSON where commands have human defaults",
     )
+    add_version_argument(parser, program="ob", distribution="open-brain")
     shtab.add_argument_to(parser, ["--print-completion"])
     completion_action = next(
         action for action in parser._actions if action.dest == "print_completion"

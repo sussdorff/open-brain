@@ -54,5 +54,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          secrets: |
+            "uv_index_cognovis_username=malte"
+            "uv_index_cognovis_password=${{ secrets.PACKAGE_REGISTRY_READ_TOKEN }}"
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true

@@ -175,6 +175,14 @@ wheels = [
 ]
 
 [[package]]
+name = "cognovis-cli-provenance"
+version = "2026.8.23"
+source = { registry = "https://git.cognovis.de/api/packages/cognovis/pypi/simple" }
+wheels = [
+    { url = "https://git.cognovis.de/api/packages/cognovis/pypi/files/cognovis-cli-provenance/2026.8.23/cognovis_cli_provenance-2026.8.23-py3-none-any.whl", hash = "sha256:611b1808032340830edd2dd83d13bcffe9477007d1392dd997eace96732fea52", size = 3360 },
+]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -576,6 +584,7 @@ source = { editable = "." }
 dependencies = [
     { name = "asyncpg" },
     { name = "bcrypt" },
+    { name = "cognovis-cli-provenance" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "imapclient" },
@@ -605,6 +614,7 @@ dev = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "bcrypt", specifier = ">=4.0.0" },
+    { name = "cognovis-cli-provenance", specifier = "==2026.8.23", index = "https://git.cognovis.de/api/packages/cognovis/pypi/simple" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "imapclient", specifier = ">=2.3.1" },
