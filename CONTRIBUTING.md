@@ -16,6 +16,19 @@ Thank you for your interest in contributing to open-brain! This document provide
 The canonical origin and development git repository is `https://git.cognovis.de/cognovis/open-brain`.
 `https://github.com/sussdorff/open-brain` is a public read-only mirror, not origin.
 
+The development dependency graph includes a package from the Cognovis PyPI index.
+Before the first `uv sync`, authenticate `uv` with a Forgejo token scoped only to
+`read:package`:
+
+```bash
+uv auth login https://git.cognovis.de \
+  --username <forgejo-username> \
+  --token <read-package-token>
+```
+
+Keep the token in `uv`'s authentication store; never commit it, add it to a
+project `.env` file, or use a package-write token for dependency resolution.
+
 Operators install the published wheel from the Cognovis PyPI index:
 
 ```bash

@@ -54,6 +54,22 @@ open-brain has two installable components:
 
 The server and CLI do not need to be on the same machine. Docker Compose is the recommended server install. `uv tool install` is the recommended CLI install.
 
+### Cognovis package access
+
+The released wheel and the development lockfile resolve a shared package from the
+Cognovis PyPI index. Authenticate `uv` once on each installation or development
+machine with a Forgejo token scoped only to `read:package`:
+
+```bash
+uv auth login https://git.cognovis.de \
+  --username <forgejo-username> \
+  --token <read-package-token>
+```
+
+`uv` stores this credential in its authentication store; do not put the token in
+the repository, an image, or shell history. CI and Docker builds receive their
+read-only credential separately and do not require operator configuration.
+
 ### 1. Start the server
 
 You need a Postgres instance with the pgvector extension, and a [Voyage AI](https://www.voyageai.com/) API key.
@@ -482,6 +498,7 @@ The `ob` command is the main human-facing CLI. It intentionally covers normal se
 ```bash
 ob server
 ob --json doctor
+ob --version
 ob search "what did I decide about X?"
 ob get 123 456 --inspect
 ob save "Decided to use asyncpg for lower overhead" --type decision \
@@ -493,10 +510,25 @@ ob ingest macwhisper entry <entry-id>
 ob people list --collisions
 ```
 
+### Build identity and shell completion
+
+`ob --version` reports the installed distribution version and build identity
+without contacting the configured service. Static completion scripts also do not
+read configuration or contact the service. Render one for the shell you use and
+install it using the path and activation line in the generated header:
+
+```bash
+ob --print-completion bash
+ob --print-completion zsh
+ob --print-completion tcsh
+```
+
 Current `ob` commands:
 
 | Command | Purpose |
 |---|---|
+| `ob --version` | Report installed version and build identity without service access |
+| `ob --print-completion bash\|zsh\|tcsh` | Render static completion for a supported shell |
 | `ob auth login/status/logout` | Create, inspect, or remove the CLI OAuth login |
 | `ob server` | Start the FastAPI/MCP server from the installed Python package |
 | `ob doctor` | Run server diagnostics through the MCP `doctor` tool |

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Added
+
+- `ob --version` reports the installed distribution version and build identity
+  without contacting the configured Open Brain service. `ob --print-completion`
+  renders static completion scripts for `bash`, `zsh`, and `tcsh`.
+
+### Changed
+
+- Open Brain now resolves the shared CLI provenance package through the Cognovis
+  PyPI index. Local development and operator installation use a read-only package
+  credential; CI uses the same least-privilege access and Docker receives it only
+  as an ephemeral BuildKit secret.
+
 ## [0.33.0] - 2026-08-23
 
 First wheel published to the Cognovis Forgejo PyPI index from canonical git `cognovis/open-brain`.

@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.10
+
 # Build stage: install dependencies
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
 
@@ -6,12 +8,17 @@ WORKDIR /app
 # Copy dependency files first for layer caching
 COPY python/pyproject.toml python/uv.lock* ./
 
-# Install dependencies into a virtual environment
-RUN uv sync --frozen --no-dev --no-install-project
+# Install dependencies into a virtual environment. The registry credentials are
+# BuildKit secrets, available only while each resolution command runs.
+RUN --mount=type=secret,id=uv_index_cognovis_username,env=UV_INDEX_COGNOVIS_USERNAME \
+    --mount=type=secret,id=uv_index_cognovis_password,env=UV_INDEX_COGNOVIS_PASSWORD \
+    uv sync --frozen --no-dev --no-install-project
 
 # Install the project so the declared `ob` console script exists in the runtime image.
 COPY python/src ./src
-RUN uv sync --frozen --no-dev
+RUN --mount=type=secret,id=uv_index_cognovis_username,env=UV_INDEX_COGNOVIS_USERNAME \
+    --mount=type=secret,id=uv_index_cognovis_password,env=UV_INDEX_COGNOVIS_PASSWORD \
+    uv sync --frozen --no-dev
 
 # Production stage
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
