@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+## [0.34.0] - 2026-09-28
+
 ### Added
 
 - `ob --version` reports the installed distribution version and build identity
