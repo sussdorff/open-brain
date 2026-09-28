@@ -58,10 +58,19 @@ _HIT_SCALAR_FIELDS = (
 _TITLE_LIKE_FIELDS = frozenset({"title", "subtitle"})
 BINARY_PLACEHOLDER = "[binary data omitted]"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_BASE64_MIN_RUN = 200
+"""Minimum base64 characters (whitespace excluded) treated as a standalone blob."""
+# One wrapped base64 line: a long run (MIME wraps at 76) or a short padded tail.
+# Short unpadded words are never treated as continuation chunks, so prose that
+# follows a blob survives.
+_BASE64_CHUNK = r"(?:[A-Za-z0-9+/]{40,}={0,2}|[A-Za-z0-9+/]{2,}={1,2})"
 _BINARY_PATTERN = re.compile(
     r"data:[\w.+-]+/[\w.+-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=]*"
-    r"|[A-Za-z0-9+/=]{200,}"
+    rf"(?:\s+{_BASE64_CHUNK})*"
+    r"|[A-Za-z0-9+/=]{40,}(?:\s+[A-Za-z0-9+/=]{40,})*"
+    r"(?:\s+[A-Za-z0-9+/]{2,}={1,2})?"
 )
+_WHITESPACE = re.compile(r"\s+")
 
 
 def _output(data: Any, pretty: bool) -> None:
@@ -128,13 +137,37 @@ def _bound_text(text: str, limit: int) -> tuple[str, bool]:
 
 
 def _strip_binary(text: str) -> tuple[str, bool]:
-    """Replace embedded data URIs and long base64-looking runs with a placeholder.
+    """Replace embedded data URIs and base64 blobs with a placeholder.
+
+    Data URIs are consumed together with whitespace-wrapped base64 lines that
+    follow them. Standalone base64, contiguous or wrapped into whitespace-separated
+    lines of at least 40 characters, is replaced once it totals
+    ``_BASE64_MIN_RUN`` characters.
 
     Returns:
         The cleaned text and whether anything was replaced.
     """
-    cleaned, count = _BINARY_PATTERN.subn(BINARY_PLACEHOLDER, text)
-    return cleaned, count > 0
+    replaced = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal replaced
+        blob = match.group(0)
+        if not blob.startswith("data:") and (
+            len(_WHITESPACE.sub("", blob)) < _BASE64_MIN_RUN
+        ):
+            return blob
+        replaced = True
+        return BINARY_PLACEHOLDER
+
+    cleaned = _BINARY_PATTERN.sub(_replace, text)
+    return cleaned, replaced
+
+
+def _clean_text(text: str, limit: int) -> tuple[str, bool]:
+    """Strip binary data, then bound text; report whether anything was removed."""
+    plain, stripped = _strip_binary(text)
+    bounded, shortened = _bound_text(plain, limit)
+    return bounded, stripped or shortened
 
 
 def _is_scalar(value: Any) -> bool:
@@ -142,11 +175,17 @@ def _is_scalar(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool))
 
 
-def _summarize_metadata(metadata: Any) -> dict[str, Any]:
-    """Select a bounded set of top-level scalar metadata values."""
+def _summarize_metadata(metadata: Any) -> tuple[dict[str, Any], bool]:
+    """Select a bounded set of top-level scalar metadata values.
+
+    Returns:
+        The selected values and whether any selected value was stripped or
+        shortened. Values that consist only of binary data are dropped.
+    """
     if not isinstance(metadata, dict):
-        return {}
+        return {}, False
     selected: dict[str, Any] = {}
+    changed = False
     for key, value in metadata.items():
         if len(selected) >= _METADATA_MAX_KEYS:
             break
@@ -155,11 +194,12 @@ def _summarize_metadata(metadata: Any) -> dict[str, Any]:
         if _BINARY_KEY_PATTERN.search(key) or not _is_scalar(value):
             continue
         if isinstance(value, str):
-            if _BINARY_PATTERN.search(value):
+            value, value_changed = _clean_text(value, _METADATA_VALUE_MAX_CHARS)
+            if value == BINARY_PLACEHOLDER:
                 continue
-            value, _ = _bound_text(value, _METADATA_VALUE_MAX_CHARS)
+            changed = changed or value_changed
         selected[key] = value
-    return selected
+    return selected, changed
 
 
 def _bound_scalar(value: Any, limit: int) -> Any:
@@ -183,6 +223,7 @@ def summarize_search_hit(hit: Any) -> dict[str, Any]:
     if not isinstance(hit, dict):
         hit = {"content": str(hit)}
     summary: dict[str, Any] = {"id": _bound_scalar(hit.get("id"), _ID_MAX_CHARS)}
+    truncated = False
     for field in _HIT_SCALAR_FIELDS:
         value = hit.get(field)
         if value is None or not _is_scalar(value):
@@ -191,20 +232,20 @@ def summarize_search_hit(hit: Any) -> dict[str, Any]:
             limit = (
                 _TITLE_MAX_CHARS if field in _TITLE_LIKE_FIELDS else _SCALAR_MAX_CHARS
             )
-            value, _ = _bound_text(value, limit)
+            value, changed = _clean_text(value, limit)
+            truncated = truncated or changed
         summary[field] = value
 
     content = hit.get("content")
     source = content if isinstance(content, str) and content.strip() else None
     if source is None and isinstance(hit.get("narrative"), str):
         source = hit["narrative"]
-    plain, stripped = _strip_binary(source or "")
-    excerpt, shortened = _bound_text(plain, _EXCERPT_MAX_CHARS)
-    truncated = stripped or shortened
+    excerpt, excerpt_changed = _clean_text(source or "", _EXCERPT_MAX_CHARS)
+    metadata, metadata_changed = _summarize_metadata(hit.get("metadata"))
     summary["excerpt"] = excerpt
-    summary["truncated"] = truncated
+    summary["truncated"] = truncated or excerpt_changed or metadata_changed
     summary["content_chars"] = len(content) if isinstance(content, str) else 0
-    summary["metadata"] = _summarize_metadata(hit.get("metadata"))
+    summary["metadata"] = metadata
     return _enforce_summary_ceiling(summary)
 
 

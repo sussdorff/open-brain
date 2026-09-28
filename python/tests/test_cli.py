@@ -1805,7 +1805,7 @@ class TestBoundedSearchOutput:
     def test_adversarial_scalar_fields_cannot_exceed_ceiling(self, monkeypatch, capsys):
         record: dict[str, Any] = {
             "id": 5,
-            "title": "T" * 10_000,
+            "title": "Title " * 2_000,
             "content": "cue " * 5_000,
             "metadata": {f"{'k' * 60}{i}": "é" * 10_000 for i in range(50)},
         }
@@ -1820,7 +1820,7 @@ class TestBoundedSearchOutput:
         )
         hit = json.loads(out)["results"][0]
         assert hit["id"] == 5
-        assert hit["title"].startswith("TTT")
+        assert hit["title"].startswith("Title Title")
         assert hit["excerpt"].startswith("cue cue")
         assert len(json.dumps(hit, ensure_ascii=False)) <= 2_000
 
@@ -1919,6 +1919,96 @@ class TestBoundedSearchOutput:
             "get_observations", {"ids": [42], "track_retrieval": True}
         )
         assert json.loads(out) == response
+
+    @pytest.mark.parametrize("separator", ["\n", "\r\n", " "])
+    def test_wrapped_data_uri_is_stripped_and_following_text_survives(
+        self, monkeypatch, capsys, separator
+    ):
+        lines = ["iVBORw0KGgoAAAANSUhEUgAA" + "QUJD" * 13] * 12 + ["QUJDRA=="]
+        record = _ordinary_record()
+        record["content"] = (
+            "Diagram below. data:image/png;base64,"
+            + separator.join(lines)
+            + " The retry budget is five attempts."
+        )
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "retry"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["excerpt"] == (
+            "Diagram below. [binary data omitted] The retry budget is five attempts."
+        )
+        assert hit["truncated"] is True
+
+    def test_standalone_wrapped_base64_is_stripped_without_eating_prose(
+        self, monkeypatch, capsys
+    ):
+        lines = ["QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2"] * 6
+        record = _ordinary_record()
+        record["content"] = (
+            "Attachment follows:\n"
+            + "\n".join(lines)
+            + "\nAfter the blob, keep this sentence intact."
+        )
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "blob"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["excerpt"] == (
+            "Attachment follows: [binary data omitted] "
+            "After the blob, keep this sentence intact."
+        )
+        assert hit["truncated"] is True
+
+    def test_short_base64_like_words_are_not_stripped(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        record["content"] = (
+            "Use VGhpcyBpcyBzaG9ydA== as the token example and "
+            "internationalization everywhere in the ordinary prose section."
+        )
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "token"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["excerpt"] == record["content"]
+        assert hit["truncated"] is False
+
+    @pytest.mark.parametrize("mode_args", [[], ["--pretty"], ["--json"]])
+    def test_binary_in_title_scalars_and_metadata_is_stripped(
+        self, monkeypatch, capsys, mode_args
+    ):
+        uri = "data:image/png;base64," + "iVBOR" * 20
+        record = _ordinary_record()
+        record["content"] = "Short readable body."
+        record["title"] = "Logo " + uri + " header"
+        record["subtitle"] = uri
+        record["project_name"] = uri
+        record["metadata"] = {"source": "synthetic", "caption": "See " + uri + " here"}
+        out, _ = _run_ob(
+            monkeypatch,
+            capsys,
+            [*mode_args, "search", "logo"],
+            {"total": 1, "results": [record]},
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["title"] == "Logo [binary data omitted] header"
+        assert hit["subtitle"] == "[binary data omitted]"
+        assert hit["project_name"] == "[binary data omitted]"
+        assert hit["metadata"]["caption"] == "See [binary data omitted] here"
+        assert "iVBOR" not in out
+        assert hit["excerpt"] == "Short readable body."
+        assert hit["truncated"] is True
+
+    def test_shortened_title_sets_truncated(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        record["title"] = "Long headline " * 50
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "q"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["title"].endswith("...")
+        assert hit["excerpt"].startswith("We decided to store")
+        assert hit["truncated"] is True
 
     @pytest.mark.parametrize("value", ["0", "-2"])
     @pytest.mark.parametrize("command", ["search", "concept"])
