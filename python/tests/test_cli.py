@@ -1624,6 +1624,312 @@ class TestProvenanceHistoryCli:
 
 
 # ---------------------------------------------------------------------------
+# Bounded search/concept summaries (cognovis/open-brain#2)
+# ---------------------------------------------------------------------------
+
+
+def _run_ob(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    response: Any,
+) -> tuple[str, AsyncMock]:
+    """Run the public ob entry point with call_tool mocked; return stdout and mock."""
+    monkeypatch.setattr(sys, "argv", ["ob", *argv])
+    with patch("open_brain.cli.main.call_tool", new_callable=AsyncMock) as mock_call:
+        mock_call.return_value = response
+        cli_main.main()
+    return capsys.readouterr().out, mock_call
+
+
+def _ordinary_record(memory_id: int = 7) -> dict[str, Any]:
+    """Return a small synthetic memory record like the server's search payload."""
+    return {
+        "id": memory_id,
+        "index_id": 1,
+        "session_id": None,
+        "type": "decision",
+        "title": "Use pgvector for embeddings",
+        "subtitle": "architecture",
+        "narrative": None,
+        "content": "We decided to store Voyage embeddings in pgvector columns.",
+        "metadata": {"source": "synthetic", "tags": ["a", "b"]},
+        "priority": 0.5,
+        "stability": "stable",
+        "access_count": 3,
+        "last_accessed_at": None,
+        "created_at": "2026-01-02T03:04:05+00:00",
+        "updated_at": "2026-01-02T03:04:05+00:00",
+        "user_id": None,
+        "importance": "high",
+        "last_decay_at": None,
+        "project_name": "open-brain",
+    }
+
+
+class TestBoundedSearchOutput:
+    def test_search_sends_default_limit_of_ten(self, monkeypatch, capsys):
+        _, mock_call = _run_ob(
+            monkeypatch, capsys, ["search", "q"], {"total": 0, "results": []}
+        )
+        mock_call.assert_awaited_once_with("search", {"query": "q", "limit": 10})
+
+    def test_search_honors_explicit_smaller_limit(self, monkeypatch, capsys):
+        _, mock_call = _run_ob(
+            monkeypatch,
+            capsys,
+            ["search", "q", "--limit", "3"],
+            {"total": 0, "results": []},
+        )
+        mock_call.assert_awaited_once_with("search", {"query": "q", "limit": 3})
+
+    def test_search_summarizes_ordinary_record(self, monkeypatch, capsys):
+        out, _ = _run_ob(
+            monkeypatch,
+            capsys,
+            ["search", "pgvector"],
+            {"total": 1, "results": [_ordinary_record()]},
+        )
+        payload = json.loads(out)
+        assert payload["total"] == 1
+        assert "ob get <id>" in payload["hint"]
+        assert payload["results"] == [
+            {
+                "id": 7,
+                "type": "decision",
+                "title": "Use pgvector for embeddings",
+                "subtitle": "architecture",
+                "project_name": "open-brain",
+                "created_at": "2026-01-02T03:04:05+00:00",
+                "updated_at": "2026-01-02T03:04:05+00:00",
+                "priority": 0.5,
+                "importance": "high",
+                "excerpt": "We decided to store Voyage embeddings in pgvector columns.",
+                "truncated": False,
+                "content_chars": 58,
+                "metadata": {"source": "synthetic"},
+            }
+        ]
+
+    def test_oversized_content_is_capped_with_truncation_flag(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        record["content"] = "Useful opening sentence about retries. " + "filler " * 200_000
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "retries"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["excerpt"].startswith("Useful opening sentence about retries.")
+        assert hit["excerpt"].endswith("...")
+        assert len(hit["excerpt"]) <= 500
+        assert hit["truncated"] is True
+        assert hit["content_chars"] == 39 + 7 * 200_000
+
+    def test_embedded_image_data_is_replaced_by_placeholder(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        blob = "iVBORw0KGgo" + "A" * 50_000 + "=="
+        record["content"] = (
+            f"Diagram below. ![chart](data:image/png;base64,{blob}) "
+            f"Raw dump {'Qk1' * 400} end of note."
+        )
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "diagram"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert "AAAA" not in hit["excerpt"]
+        assert "Qk1Qk1" not in hit["excerpt"]
+        assert "[binary data omitted]" in hit["excerpt"]
+        assert hit["excerpt"].startswith("Diagram below.")
+        assert hit["excerpt"].endswith("end of note.")
+        assert hit["truncated"] is True
+
+    def test_bare_data_uri_keeps_following_text(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        record["content"] = "Logo data:image/jpeg;base64,/9j/4AAQSkZJRg== follows here"
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "logo"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["excerpt"] == "Logo [binary data omitted] follows here"
+        assert hit["truncated"] is True
+
+    def test_metadata_drops_binary_and_nested_values(self, monkeypatch, capsys):
+        record = _ordinary_record()
+        record["metadata"] = {
+            "source": "synthetic",
+            "thumbnail": "data:image/png;base64," + "B" * 10_000,
+            "payload": "C" * 5_000,
+            "image_base64": "short",
+            "nested": {"deep": {"deeper": ["x"] * 1000}},
+            "count": 4,
+        }
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "q"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["metadata"] == {"source": "synthetic", "count": 4}
+
+    def test_pathological_hit_stays_under_fixed_ceiling(self, monkeypatch, capsys):
+        nested: dict[str, Any] = {"leaf": "v"}
+        for _ in range(200):
+            nested = {"n": nested, "list": [nested]}
+        image = "data:image/png;base64," + "iVBOR" * 400_000
+        record = {
+            "id": 99,
+            "type": "observation",
+            "title": "Headline " + "t" * 1_000_000,
+            "subtitle": "s" * 100_000,
+            "content": "Key finding survives. " + image + " " + "x " * 2_500_000,
+            "narrative": "n" * 1_000_000,
+            "metadata": {
+                "image": image,
+                "nested": nested,
+                **{f"k{i}": "v" * 10_000 for i in range(500)},
+            },
+            "rrf_score": 0.0321,
+            "canonical_entity": {"kind": "person", "blob": "z" * 100_000},
+        }
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "finding"], {"total": 1, "results": [record]}
+        )
+        payload = json.loads(out)
+        hit = payload["results"][0]
+        assert hit["id"] == 99
+        assert hit["rrf_score"] == 0.0321
+        assert hit["excerpt"].startswith("Key finding survives. [binary data omitted]")
+        assert hit["title"].startswith("Headline ")
+        assert len(hit["title"]) <= 200
+        assert hit["truncated"] is True
+        assert len(json.dumps(hit, ensure_ascii=False)) <= 2_000
+        assert len(out) < 2_200
+
+    def test_adversarial_scalar_fields_cannot_exceed_ceiling(self, monkeypatch, capsys):
+        record: dict[str, Any] = {
+            "id": 5,
+            "title": "T" * 10_000,
+            "content": "cue " * 5_000,
+            "metadata": {f"{'k' * 60}{i}": "é" * 10_000 for i in range(50)},
+        }
+        for field in (
+            "type", "subtitle", "project_name", "created_at", "updated_at",
+            "priority", "importance", "score", "rrf_score", "similarity",
+            "distance", "rank",
+        ):
+            record[field] = "é" * 10_000
+        out, _ = _run_ob(
+            monkeypatch, capsys, ["search", "q"], {"total": 1, "results": [record]}
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["id"] == 5
+        assert hit["title"].startswith("TTT")
+        assert hit["excerpt"].startswith("cue cue")
+        assert len(json.dumps(hit, ensure_ascii=False)) <= 2_000
+
+    @pytest.mark.parametrize("mode_args", [[], ["--pretty"], ["--json"]])
+    def test_escape_heavy_text_cannot_exceed_ceiling(
+        self, monkeypatch, capsys, mode_args
+    ):
+        record: dict[str, Any] = {
+            "id": 6,
+            "title": "\x01" * 10_000,
+            "subtitle": '"' * 10_000,
+            "project_name": "\\" * 10_000,
+            "content": "Readable start. " + "\x00\x07" * 50_000 + '"\\' * 50_000,
+            "metadata": {f"k{i}": "\x02" * 10_000 for i in range(20)},
+        }
+        out, _ = _run_ob(
+            monkeypatch,
+            capsys,
+            [*mode_args, "search", "q"],
+            {"total": 1, "results": [record]},
+        )
+        hit = json.loads(out)["results"][0]
+        assert hit["id"] == 6
+        assert hit["excerpt"].startswith("Readable start.")
+        assert "\x00" not in hit["excerpt"]
+        assert len(json.dumps(hit, ensure_ascii=False)) <= 2_000
+        assert len(out) < 2_600
+
+    def test_oversized_identifier_and_total_cannot_bypass_bound(
+        self, monkeypatch, capsys
+    ):
+        record = _ordinary_record()
+        record["id"] = "i" * 1_000_000
+        second = _ordinary_record(8)
+        second["id"] = {"nested": ["x" * 100_000]}
+        out, _ = _run_ob(
+            monkeypatch,
+            capsys,
+            ["search", "q"],
+            {"total": "9" * 1_000_000, "results": [record, second]},
+        )
+        payload = json.loads(out)
+        assert len(out) < 2 * 2_000 + 500
+        for hit in payload["results"]:
+            assert len(json.dumps(hit, ensure_ascii=False)) <= 2_000
+        assert payload["results"][0]["excerpt"].startswith("We decided to store")
+
+    @pytest.mark.parametrize(
+        ("mode_args", "indented"),
+        [([], False), (["--pretty"], True), (["--json"], False)],
+    )
+    @pytest.mark.parametrize(
+        ("command", "tool"), [("search", "search"), ("concept", "search_by_concept")]
+    )
+    def test_output_modes_are_summarized_and_sliced(
+        self, monkeypatch, capsys, command, tool, mode_args, indented
+    ):
+        huge = _ordinary_record(1)
+        huge["content"] = "Needle context. " + "data:image/png;base64," + "Z" * 1_000_000
+        huge["metadata"] = {"screenshot": "Z" * 100_000, "nested": {"a": {"b": 1}}}
+        hits = [huge] + [_ordinary_record(i) for i in range(2, 16)]
+        out, mock_call = _run_ob(
+            monkeypatch, capsys, [*mode_args, command, "needle"], {"results": hits}
+        )
+        mock_call.assert_awaited_once_with(tool, {"query": "needle", "limit": 10})
+        assert out.startswith("{\n") is indented
+        payload = json.loads(out)
+        assert [hit["id"] for hit in payload["results"]] == list(range(1, 11))
+        assert payload["results"][0]["excerpt"] == "Needle context. [binary data omitted]"
+        assert payload["results"][1]["excerpt"].startswith("We decided to store")
+        assert "content" not in payload["results"][0]
+        assert len(out) < 10 * 2_000 + 500
+
+    def test_explicit_limit_slices_oversupplied_results(self, monkeypatch, capsys):
+        hits = [_ordinary_record(i) for i in range(1, 8)]
+        out, _ = _run_ob(
+            monkeypatch,
+            capsys,
+            ["concept", "q", "--limit", "3"],
+            {"results": hits},
+        )
+        assert [hit["id"] for hit in json.loads(out)["results"]] == [1, 2, 3]
+
+    def test_error_payload_passes_through(self, monkeypatch, capsys):
+        error = {"error": "invalid_query", "message": "bad"}
+        out, _ = _run_ob(monkeypatch, capsys, ["search", "q"], error)
+        assert json.loads(out) == error
+
+    def test_get_prints_full_oversized_record_unmodified(self, monkeypatch, capsys):
+        record = _ordinary_record(42)
+        record["content"] = "Full text. " + "data:image/png;base64," + "Q" * 300_000
+        record["metadata"] = {"nested": {"deep": ["x"] * 500}}
+        response = [record]
+        out, mock_call = _run_ob(monkeypatch, capsys, ["get", "42"], response)
+        mock_call.assert_awaited_once_with(
+            "get_observations", {"ids": [42], "track_retrieval": True}
+        )
+        assert json.loads(out) == response
+
+    @pytest.mark.parametrize("value", ["0", "-2"])
+    @pytest.mark.parametrize("command", ["search", "concept"])
+    def test_non_positive_limit_is_rejected(self, command, value, capsys):
+        with pytest.raises(SystemExit) as exc:
+            parse([command, "q", "--limit", value])
+        assert exc.value.code == 2
+        assert "--limit" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
 # Integration test (requires live server)
 # ---------------------------------------------------------------------------
 

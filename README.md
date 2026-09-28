@@ -510,6 +510,30 @@ ob ingest macwhisper entry <entry-id>
 ob people list --collisions
 ```
 
+### Search, then get
+
+`ob search` and `ob concept` print a bounded summary per hit, not the stored
+record. Each summary carries the retrievable `id`, `type`, a `title` of at most
+200 characters, a plain-text `excerpt` of at most 500 characters (including the
+`...` ellipsis) taken from `content` or, when that is empty, `narrative`,
+`truncated`, `content_chars`, useful scalar fields such as `project_name`,
+`created_at`, `priority`, `importance` and score fields when present, and at most
+10 short scalar `metadata` values. Embedded data URIs and long base64 runs are
+replaced by `[binary data omitted]`; nested metadata is dropped. One summary never
+exceeds 2000 serialized characters. Without `--limit` the CLI requests 10 hits;
+`--limit N` requests `N` (a positive integer). Fetch the complete record with
+`ob get`:
+
+```bash
+ob search "retry policy" --limit 5
+ob get 123
+```
+
+`--json` and `--pretty` are global options and go before the subcommand, for
+example `ob --json search "retry policy"` or `ob --pretty concept "caching"`.
+Search output is JSON in every mode: compact by default and with `--json`,
+indented with `--pretty`. `ob get` output is never shortened.
+
 ### Build identity and shell completion
 
 `ob --version` reports the installed distribution version and build identity
@@ -533,8 +557,8 @@ Current `ob` commands:
 | `ob server` | Start the FastAPI/MCP server from the installed Python package |
 | `ob doctor` | Run server diagnostics through the MCP `doctor` tool |
 | `ob stats` | Show memory/database statistics |
-| `ob search` | Hybrid vector + full-text search |
-| `ob concept` | Semantic-only vector search |
+| `ob search` | Hybrid vector + full-text search; prints bounded hit summaries (default 10 hits) |
+| `ob concept` | Semantic-only vector search; prints bounded hit summaries (default 10 hits) |
 | `ob timeline` | Show context around an anchor memory or query |
 | `ob get` | Fetch full observations by ID and track retrieval; add `--inspect` to avoid usage-log and priority changes |
 | `ob context` | Fetch recent session context |

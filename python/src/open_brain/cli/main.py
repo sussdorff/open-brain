@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import uuid
 from contextlib import contextmanager
@@ -20,6 +21,47 @@ from open_brain.cli.oauth import OAuthError, login, logout, oauth_status
 from open_brain.data_layer.postgres import PostgresDataLayer, suppress_migrations
 from open_brain.portable_backup import export_bundle, restore_bundle, verify_round_trip
 from open_brain.runtime import run_server
+
+DEFAULT_SEARCH_LIMIT = 10
+"""Result count the CLI requests for search and concept when --limit is omitted."""
+
+SEARCH_HINT = "Use `ob get <id>` for full content."
+_SUMMARY_COMMANDS = frozenset({"search", "concept"})
+SUMMARY_MAX_CHARS = 2000
+"""Hard ceiling for one serialized search hit summary."""
+_EXCERPT_MAX_CHARS = 500
+_TITLE_MAX_CHARS = 200
+_SCALAR_MAX_CHARS = 64
+_ID_MAX_CHARS = 128
+_METADATA_VALUE_MAX_CHARS = 120
+_METADATA_KEY_MAX_CHARS = 40
+_METADATA_MAX_KEYS = 10
+_BINARY_KEY_PATTERN = re.compile(
+    r"base64|image|thumbnail|blob|binary|screenshot|attachment|data_?uri",
+    re.IGNORECASE,
+)
+_HIT_SCALAR_FIELDS = (
+    "type",
+    "title",
+    "subtitle",
+    "project_name",
+    "created_at",
+    "updated_at",
+    "priority",
+    "importance",
+    "score",
+    "rrf_score",
+    "similarity",
+    "distance",
+    "rank",
+)
+_TITLE_LIKE_FIELDS = frozenset({"title", "subtitle"})
+BINARY_PLACEHOLDER = "[binary data omitted]"
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_BINARY_PATTERN = re.compile(
+    r"data:[\w.+-]+/[\w.+-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=]*"
+    r"|[A-Za-z0-9+/=]{200,}"
+)
 
 
 def _output(data: Any, pretty: bool) -> None:
@@ -73,8 +115,159 @@ def _should_render_auth(args: argparse.Namespace) -> bool:
     return args.command == "auth" and not _wants_json(args)
 
 
+def _bound_text(text: str, limit: int) -> tuple[str, bool]:
+    """Collapse whitespace and cap text at ``limit`` characters including ellipsis.
+
+    Returns:
+        The bounded text and whether it was shortened.
+    """
+    collapsed = " ".join(_CONTROL_CHARS.sub(" ", text).split())
+    if len(collapsed) <= limit:
+        return collapsed, False
+    return collapsed[: limit - 3].rstrip() + "...", True
+
+
+def _strip_binary(text: str) -> tuple[str, bool]:
+    """Replace embedded data URIs and long base64-looking runs with a placeholder.
+
+    Returns:
+        The cleaned text and whether anything was replaced.
+    """
+    cleaned, count = _BINARY_PATTERN.subn(BINARY_PLACEHOLDER, text)
+    return cleaned, count > 0
+
+
+def _is_scalar(value: Any) -> bool:
+    """Return True for JSON scalar values."""
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _summarize_metadata(metadata: Any) -> dict[str, Any]:
+    """Select a bounded set of top-level scalar metadata values."""
+    if not isinstance(metadata, dict):
+        return {}
+    selected: dict[str, Any] = {}
+    for key, value in metadata.items():
+        if len(selected) >= _METADATA_MAX_KEYS:
+            break
+        if not isinstance(key, str) or len(key) > _METADATA_KEY_MAX_CHARS:
+            continue
+        if _BINARY_KEY_PATTERN.search(key) or not _is_scalar(value):
+            continue
+        if isinstance(value, str):
+            if _BINARY_PATTERN.search(value):
+                continue
+            value, _ = _bound_text(value, _METADATA_VALUE_MAX_CHARS)
+        selected[key] = value
+    return selected
+
+
+def _bound_scalar(value: Any, limit: int) -> Any:
+    """Return a scalar with strings capped at ``limit``; non-scalars become None."""
+    if isinstance(value, str):
+        return _bound_text(value, limit)[0]
+    return value if _is_scalar(value) else None
+
+
+def summarize_search_hit(hit: Any) -> dict[str, Any]:
+    """Reduce one search hit to a bounded summary.
+
+    Args:
+        hit: One entry of a search tool ``results`` list.
+
+    Returns:
+        A summary with the retrievable ``id``, bounded title and plain-text
+        excerpt, scalar search metadata and a ``truncated`` flag. Full content,
+        narrative and nested metadata are never included.
+    """
+    if not isinstance(hit, dict):
+        hit = {"content": str(hit)}
+    summary: dict[str, Any] = {"id": _bound_scalar(hit.get("id"), _ID_MAX_CHARS)}
+    for field in _HIT_SCALAR_FIELDS:
+        value = hit.get(field)
+        if value is None or not _is_scalar(value):
+            continue
+        if isinstance(value, str):
+            limit = (
+                _TITLE_MAX_CHARS if field in _TITLE_LIKE_FIELDS else _SCALAR_MAX_CHARS
+            )
+            value, _ = _bound_text(value, limit)
+        summary[field] = value
+
+    content = hit.get("content")
+    source = content if isinstance(content, str) and content.strip() else None
+    if source is None and isinstance(hit.get("narrative"), str):
+        source = hit["narrative"]
+    plain, stripped = _strip_binary(source or "")
+    excerpt, shortened = _bound_text(plain, _EXCERPT_MAX_CHARS)
+    truncated = stripped or shortened
+    summary["excerpt"] = excerpt
+    summary["truncated"] = truncated
+    summary["content_chars"] = len(content) if isinstance(content, str) else 0
+    summary["metadata"] = _summarize_metadata(hit.get("metadata"))
+    return _enforce_summary_ceiling(summary)
+
+
+def _summary_size(summary: dict[str, Any]) -> int:
+    """Return the serialized length of a summary as the CLI prints it."""
+    return len(json.dumps(summary, ensure_ascii=False))
+
+
+def _enforce_summary_ceiling(summary: dict[str, Any]) -> dict[str, Any]:
+    """Drop optional fields until the summary fits ``SUMMARY_MAX_CHARS``.
+
+    Metadata entries go first, then optional scalar fields in reverse priority.
+    ``id``, ``title``, ``excerpt``, ``truncated`` and ``content_chars`` are kept;
+    title and excerpt are shortened further only when escapes still overflow.
+    """
+    metadata: dict[str, Any] = summary["metadata"]
+    while metadata and _summary_size(summary) > SUMMARY_MAX_CHARS:
+        metadata.popitem()
+    for field in reversed(_HIT_SCALAR_FIELDS):
+        if _summary_size(summary) <= SUMMARY_MAX_CHARS:
+            break
+        if field != "title":
+            summary.pop(field, None)
+    # Last resort for escape-heavy text: shorten title and excerpt further.
+    for field in ("title", "excerpt"):
+        while (
+            isinstance(summary.get(field), str)
+            and len(summary[field]) > 8
+            and _summary_size(summary) > SUMMARY_MAX_CHARS
+        ):
+            summary[field], _ = _bound_text(summary[field], len(summary[field]) // 2)
+            summary["truncated"] = True
+    return summary
+
+
+def summarize_search_payload(data: Any, limit: int) -> Any:
+    """Bound a search or concept tool payload for CLI output.
+
+    Args:
+        data: Decoded tool response.
+        limit: Maximum number of hits to keep.
+
+    Returns:
+        ``{"total"?, "results": [...summaries], "hint"}`` for result payloads;
+        error payloads and non-dict data are returned unchanged.
+    """
+    if not isinstance(data, dict) or "error" in data:
+        return data
+    results = data.get("results")
+    hits = results if isinstance(results, list) else []
+    summary: dict[str, Any] = {}
+    if "total" in data:
+        summary["total"] = _bound_scalar(data["total"], _SCALAR_MAX_CHARS)
+    summary["results"] = [summarize_search_hit(hit) for hit in hits[:limit]]
+    summary["hint"] = SEARCH_HINT
+    return summary
+
+
 def _output_result(data: Any, args: argparse.Namespace) -> None:
     """Print command result using the command's default presentation."""
+    if getattr(args, "command", None) in _SUMMARY_COMMANDS:
+        data = summarize_search_payload(data, _search_limit(args))
+
     if _should_render_people_list(args) and isinstance(data, dict):
         from open_brain.people.merge import render_persons_payload
 
@@ -414,6 +607,22 @@ def _parse_json_object(value: str) -> dict[str, Any]:
     return parsed
 
 
+def _positive_int(value: str) -> int:
+    """Parse a strictly positive integer CLI argument."""
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid positive integer: {value!r}") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {parsed}")
+    return parsed
+
+
+def _search_limit(args: argparse.Namespace) -> int:
+    """Return the explicit --limit or the CLI default for search commands."""
+    return args.limit if args.limit is not None else DEFAULT_SEARCH_LIMIT
+
+
 async def _cmd_search(args: argparse.Namespace) -> Any:
     """Execute hybrid search.
 
@@ -423,9 +632,7 @@ async def _cmd_search(args: argparse.Namespace) -> Any:
     Returns:
         Search results from MCP tool.
     """
-    kwargs: dict[str, Any] = {"query": args.query}
-    if args.limit:
-        kwargs["limit"] = args.limit
+    kwargs: dict[str, Any] = {"query": args.query, "limit": _search_limit(args)}
     if args.project:
         kwargs["project"] = args.project
     if args.type:
@@ -452,9 +659,7 @@ async def _cmd_concept(args: argparse.Namespace) -> Any:
     Returns:
         Search results from MCP tool.
     """
-    kwargs: dict[str, Any] = {"query": args.query}
-    if args.limit:
-        kwargs["limit"] = args.limit
+    kwargs: dict[str, Any] = {"query": args.query, "limit": _search_limit(args)}
     if args.project:
         kwargs["project"] = args.project
     return await call_tool("search_by_concept", kwargs)
@@ -1419,10 +1624,20 @@ def _build_parser() -> argparse.ArgumentParser:
     # search
     p_search = subparsers.add_parser(
         "search",
-        help="Hybrid search (vector + FTS)",
+        help="Hybrid search (vector + FTS); bounded summaries, use get for full content",
+        description=(
+            "Hybrid search (vector + FTS). Prints one bounded summary per hit (id, title, "
+            "excerpt of at most 500 characters, scalar metadata). Use "
+            "`ob get <id>` for the full record. Global options go first: "
+            "`ob --json search QUERY` or `ob --pretty search QUERY`."
+        ),
     )
     p_search.add_argument("query", help="Search query")
-    p_search.add_argument("--limit", type=int, help="Maximum number of results")
+    p_search.add_argument(
+        "--limit",
+        type=_positive_int,
+        help=f"Maximum number of results (default {DEFAULT_SEARCH_LIMIT})",
+    )
     p_search.add_argument("--project", help="Filter by project")
     p_search.add_argument("--type", help="Filter by memory type")
 
@@ -1437,10 +1652,20 @@ def _build_parser() -> argparse.ArgumentParser:
     # concept
     p_concept = subparsers.add_parser(
         "concept",
-        help="Semantic-only (vector) search",
+        help="Semantic-only (vector) search; bounded summaries, use get for full content",
+        description=(
+            "Semantic-only (vector) search. Prints one bounded summary per hit (id, title, "
+            "excerpt of at most 500 characters, scalar metadata). Use "
+            "`ob get <id>` for the full record. Global options go first: "
+            "`ob --json concept QUERY` or `ob --pretty concept QUERY`."
+        ),
     )
     p_concept.add_argument("query", help="Search query")
-    p_concept.add_argument("--limit", type=int, help="Maximum number of results")
+    p_concept.add_argument(
+        "--limit",
+        type=_positive_int,
+        help=f"Maximum number of results (default {DEFAULT_SEARCH_LIMIT})",
+    )
     p_concept.add_argument("--project", help="Filter by project")
 
     # save

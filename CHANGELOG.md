@@ -12,6 +12,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `ob search` and `ob concept` print bounded hit summaries (id, bounded title,
+  plain-text excerpt of at most 500 characters, scalar search metadata and a
+  truncation flag) instead of full records, request 10 hits unless `--limit` is
+  given, and reject non-positive `--limit` values. Embedded image and base64 data
+  is omitted. `ob get <id>` still returns the complete record; stored memories
+  and the MCP search tools are unchanged.
 - Open Brain now resolves the shared CLI provenance package through the Cognovis
   PyPI index. Local development and operator installation use a read-only package
   credential; CI uses the same least-privilege access and Docker receives it only
