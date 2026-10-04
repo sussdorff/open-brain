@@ -54,3 +54,4 @@ session-close-summary.txt
 # Claude Code local runtime caches
 /.claude/anatomy.json
 /.claude/buglog.json
+/.claude/worktrees
