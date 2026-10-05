@@ -3,7 +3,7 @@ name: session-knowledge-capture
 description: >-
   use when: Session Close or an explicit "what did you learn and save it" request
   must persist structured session evidence and inferred learnings to Open Brain.
-  NOT for: offline session-learning analysis, Bead creation, full transcripts, or
+  NOT for: offline session-learning analysis, issue creation, full transcripts, or
   replacing legacy session_summary writers during adapter rollout.
   boundary: Open Brain capture_session_knowledge API with memory-write judge;
   not generic ob save, transcript backfill, or ccore session-close itself.
@@ -33,7 +33,9 @@ verbose implementation narration.
 - `what_happened`: outcomes, material decisions, verification, bounded handoff
 - `decisions[]`: context-specific evidence (not automatic promotion)
 - `what_was_learned[]`: reusable mechanisms/constraints/patterns; may be empty
-- `unfinished_work[]`: returned only; never persisted; never creates Beads
+- `unfinished_work[]`: returned only; never persisted; never creates issues. The
+  producer decides whether an item becomes a hosted issue (`intake`, then
+  `ccore tracker create`)
 
 ## Examples
 

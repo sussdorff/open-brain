@@ -50,7 +50,7 @@ audit and history but do not surface in `/ob-triage` runs.
   scope, including memories that already have a proposal for the active policy;
   it never populates the review queue
 - `dry_run=false` — persist proposals in `memory_lifecycle_actions`; never
-  materialize, archive, write files, create beads, or delete memories; memories
+  materialize, archive, write files, create work items, or delete memories; memories
   with an action for the active policy version are excluded
 
 The ledger uses `(memory_id, policy_version)` as its idempotency key. Every

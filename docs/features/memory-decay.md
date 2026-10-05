@@ -207,7 +207,7 @@ This runs:
 1. **Decay** — `decay_memories(DecayParams(...))` — Returns { decayed, boosted, protected }
 2. **Triage** — `triage_memories(TriageParams(...))` — Classifies memories into lifecycle actions
 3. **Stage** — persists actions for later review without executing archive, merge,
-   scaffold, promotion, file-write, bead, or delete side effects
+   scaffold, promotion, file-write, work-item, or delete side effects
 
 Example result:
 

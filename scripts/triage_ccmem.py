@@ -286,7 +286,7 @@ IMPORTANT classification rules:
 - "session_summary" type: prefer "archive" unless it contains critical unrepeated decisions
 - "observation" type: "keep" if unique; "merge" if duplicate; "scaffold" if describes a todo
 - If a memory just says something was already done/fixed/implemented, it's "archive"
-- If a memory describes a bead/ticket snapshot, it's "archive" (beads have their own tracking)
+- If a memory describes an issue or ticket snapshot, it's "archive" (hosted issues have their own tracking)
 
 Return ONLY a JSON array. Each item: {{"memory_id": int, "action": string, "reason": string}}.
 Every memory in the input must appear exactly once.""",

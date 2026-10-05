@@ -20,12 +20,12 @@ The Worktree Turn-Log Hook is part of the `open-brain-hooks` bundle (installed v
 - **Session analysts** — Inspect turn logs post-session to understand what was done and why
 - **Automation frameworks** — Use turn logs for session replay, debugging, or validation
 - **Future AI agents** — Codex, Pi, or other Claude Code variants can read the same format
-- **Worktree auditing** — Track which beads were worked on and what changes were attempted
+- **Worktree auditing** — Track which worktrees were worked on and what changes were attempted
 
 **Use cases:**
 - **Session replay** — Reconstruct the conversation from turn logs without relying on transcript storage
 - **Debugging failed sessions** — See which tool calls failed and why (from tool_calls summary)
-- **Bead completion verification** — Check if a worktree touched the intended files via tool logs
+- **Work item completion verification** — Check if a worktree touched the intended files via tool logs
 - **Analytics** — Aggregate turn logs across multiple worktrees to understand usage patterns
 - **Future AI compatibility** — The schema is intentionally tool-agnostic for Codex/Pi adoption
 
@@ -52,19 +52,7 @@ def _is_worktree(cwd: str) -> bool:
 - Checks if current working directory contains `.claude/worktrees/` path segment
 - If not in a worktree, the hook is a no-op (prints `{"continue": true}` and exits)
 
-**2. Bead ID Extraction**
-
-```python
-def _extract_bead_id(path: str) -> str | None:
-    """Extract bead ID from 'bead-open-brain-krx' → 'open-brain-krx'."""
-    match = re.search(r"(?:^|/)\.claude/worktrees/bead-([a-z0-9][a-z0-9-]+?)(?:/|$)", path)
-    return match.group(1) if match else None
-```
-
-- Parses the worktree directory name to extract the bead ID
-- Example: `/home/.claude/worktrees/bead-open-brain-krx/src` → bead_id = `"open-brain-krx"`
-
-**3. Transcript Parsing**
+**2. Transcript Parsing**
 
 Reads the session transcript (JSONL format) and extracts:
 - **Last real user message** — Skips tool_result-only entries, takes text from the most recent user message with actual text content
@@ -122,7 +110,7 @@ user (tool_result) "file contents..." ← NOT treated as a new user message
 assistant (text) "The config says..." ← This is the summary extracted
 ```
 
-**4. JSONL Line Formation**
+**3. JSONL Line Formation**
 
 ```json
 {
@@ -131,8 +119,7 @@ assistant (text) "The config says..." ← This is the summary extracted
   "session_id": "sess-123",
   "parent_session_id": null,
   "hook_type": "Stop",
-  "worktree": ".claude/worktrees/bead-open-brain-abc",
-  "bead_id": "open-brain-abc",
+  "worktree": ".claude/worktrees/feature-open-brain-abc",
   "user_input_excerpt": "Please add a new endpoint",
   "assistant_summary_excerpt": "I will add the endpoint...",
   "tool_calls": [
@@ -149,13 +136,12 @@ assistant (text) "The config says..." ← This is the summary extracted
 | **session_id** | string | Session ID from hook_data |
 | **parent_session_id** | string or null | Parent session if this is a SubagentStop |
 | **hook_type** | string | `"Stop"` or `"SubagentStop"` |
-| **worktree** | string | Relative path from git toplevel (e.g., `.claude/worktrees/bead-open-brain-abc`) |
-| **bead_id** | string or null | Extracted from worktree directory name (or null if not parseable) |
+| **worktree** | string | Relative path from git toplevel (e.g., `.claude/worktrees/feature-open-brain-abc`) |
 | **user_input_excerpt** | string | First 500 chars of last user message (empty if missing) |
 | **assistant_summary_excerpt** | string | First 500 chars of assistant responses (empty if missing) |
 | **tool_calls** | array | List of `{name, target}` objects; empty if no tool calls made |
 
-**5. File Append**
+**4. File Append**
 
 Appends the JSON line to `.worktree-turns.jsonl` in the worktree root:
 ```python
@@ -166,7 +152,7 @@ with open(output_file, "a", encoding="utf-8") as f:
 
 Multiple turns are appended as separate lines; each line is independently valid JSON.
 
-**6. Self-Healing Git Exclude**
+**5. Self-Healing Git Exclude**
 
 After writing the line, the hook updates the git exclude file:
 
@@ -189,7 +175,6 @@ def _ensure_exclude(git_common_dir: Path) -> None:
 
 - **Session transcripts** — Hook reads from `transcript_path` provided by Claude Code runtime
 - **Git worktrees** — Determines worktree root via `git rev-parse --show-toplevel`; adds exclude pattern via `git rev-parse --git-common-dir`
-- **Bead orchestration** — Bead ID extracted from directory name and stored for audit trails
 - **Subagent spawning** — parent_session_id field populated for nested agent sessions
 - **Future agents** — Codex, Pi, or other Claude variants can read the same `.worktree-turns.jsonl` format
 
@@ -268,7 +253,7 @@ Both run with 5-second timeout; failures are logged but don't block the hook.
 ### Testing
 
 - **Unit tests** — `python/tests/test_worktree_turn_log.py` (23 tests, 595 lines)
-- **Coverage** — Worktree detection, bead ID extraction, transcript parsing, JSONL output, git exclude self-healing, error tolerance
+- **Coverage** — Worktree detection, transcript parsing, JSONL output, git exclude self-healing, error tolerance
 - **Test patterns** — pytest fixtures for fake worktree, fake transcript, fake git dirs
 
 **Test command:**

@@ -63,10 +63,10 @@ ob context --project=<project-name>
 ### Save an architectural decision
 
 ```bash
-ob save "Use Dolt for beads tracking; provides git-like versioning for structured data." \
+ob save "Use hosted issues for work tracking; ccore tracker is the only client." \
   --type=decision \
   --project=library \
-  --title="ADR: Use Dolt for beads" \
+  --title="ADR: Hosted issues for work tracking" \
   --source-ref=agent-session:<harness>:<session-id>
 ```
 

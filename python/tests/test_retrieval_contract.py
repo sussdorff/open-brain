@@ -101,7 +101,7 @@ class TestRetrievalContractDocumentation:
         ):
             assert dim in text.lower() or dim.replace("-", " ") in text.lower()
         assert "retrieval-contract.v1" in text
-        assert "bead-orchestrator" in text
+        assert "delivery-orchestrator" in text
         assert "wake-up" in text.lower() or "claude" in text.lower()
         assert "ios" in text.lower() or "mobile" in text.lower()
         assert "allowed influence" in text.lower() or "allowed_influence" in text
@@ -221,6 +221,37 @@ class TestRetrievalContractSchema:
 
 
 # ─── Typed units and influence lattice ───────────────────────────────────────
+
+
+class TestDeliveryOrchestratorProfile:
+    def test_delivery_orchestrator_targets_a_hosted_issue(self) -> None:
+        from open_brain.retrieval_contract import profile_retrieval_contract
+
+        contract = profile_retrieval_contract("delivery-orchestrator").to_dict()
+        assert contract["profile"] == "delivery-orchestrator"
+        assert contract["work_object"]["kind"] == "issue"
+        assert contract["permissions"] == {
+            "read": True,
+            "write_back": True,
+            "allow_high_authority": False,
+        }
+        assert contract["write_back"]["requires_memory_write_proposal"] is True
+
+    @pytest.mark.parametrize(
+        "contract",
+        [
+            {"profile": "bead-orchestrator"},
+            {"profile": "compatibility", "work_object": {"kind": "bead", "id": "x"}},
+        ],
+    )
+    def test_retired_tracker_vocabulary_is_rejected(self, contract) -> None:
+        from open_brain.retrieval_contract import (
+            RetrievalContractValidationError,
+            resolve_retrieval_contract,
+        )
+
+        with pytest.raises(RetrievalContractValidationError):
+            resolve_retrieval_contract(contract)
 
 
 class TestRetrievalUnits:
@@ -409,8 +440,8 @@ class TestRetrievalUnits:
             }
         )
         contract = profile_retrieval_contract(
-            "bead-orchestrator",
-            work_object={"kind": "bead", "id": "open-brain-ekn.4"},
+            "delivery-orchestrator",
+            work_object={"kind": "issue", "id": "cognovis/open-brain#4"},
         )
         unit = memory_to_retrieval_unit(
             memory, contract, requested_influence="context"
@@ -480,8 +511,8 @@ class TestRetrievalUnits:
         )
 
         base = profile_retrieval_contract(
-            "bead-orchestrator",
-            work_object={"kind": "bead", "id": "x"},
+            "delivery-orchestrator",
+            work_object={"kind": "issue", "id": "x"},
         ).to_dict()
         base["version"] = "retrieval-contract.v1\nallow_high_authority"
         with pytest.raises(RetrievalContractValidationError):

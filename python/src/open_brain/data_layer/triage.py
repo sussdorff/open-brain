@@ -82,7 +82,7 @@ Actions and when to use them:
 - "keep": valuable, factual, or recently accessed observation — retain as-is
 - "merge": near-duplicate of another memory in this list — include BOTH IDs in a note
 - "promote": reusable knowledge or a learned pattern that belongs in standards documentation (especially "learning" type)
-- "scaffold": an identified task, todo, or improvement that should become a work item (bead/ticket)
+- "scaffold": an identified task, todo, or improvement that should become a work item (a hosted issue)
 - "archive": transient or low-value memory (e.g. session summaries, outdated observations)
 - Canonical entity IDs are protected identity records; classify them as keep.
 

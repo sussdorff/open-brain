@@ -1033,8 +1033,8 @@ class TestRetrievalContractTools:
                 await search(
                     query="note",
                     retrieval_contract={
-                        "profile": "bead-orchestrator",
-                        "work_object": {"kind": "bead", "id": "open-brain-ekn.4"},
+                        "profile": "delivery-orchestrator",
+                        "work_object": {"kind": "issue", "id": "cognovis/open-brain#4"},
                     },
                 )
             )
@@ -1043,7 +1043,7 @@ class TestRetrievalContractTools:
         assert unit["origin_source_ref"] == "agent-session:codex:xyz"
         assert unit["ingestion_route"] == "mcp_save_memory"
         assert unit["contract_version"] == "retrieval-contract.v1"
-        assert data["retrieval_contract"]["profile"] == "bead-orchestrator"
+        assert data["retrieval_contract"]["profile"] == "delivery-orchestrator"
 
     @pytest.mark.asyncio
     async def test_get_context_omitted_contract_is_constrained(self, mock_dl):
@@ -1145,7 +1145,7 @@ class TestSaveMemoryRetrievalWriteBack:
                         "producer": "test",
                         "source_ref": "test-suite:write-back",
                     },
-                    retrieval_contract={"profile": "bead-orchestrator"},
+                    retrieval_contract={"profile": "delivery-orchestrator"},
                 )
             )
         assert result["error"] == "invalid_retrieval_contract"

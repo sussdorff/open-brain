@@ -17,7 +17,7 @@ items.
 - Persists decisions as context-specific observed evidence
 - Persists learnings only as inferred evidence after Memory-Write Judge ALLOW
 - Returns `unfinished_work` to the producer and does not persist it
-- Does not create Beads or tracker state from unfinished work
+- Does not create hosted issues or other tracker state from unfinished work
 
 **Pass criteria:**
 - Observed (`what_happened`, decisions) stay separate from inferred learnings
