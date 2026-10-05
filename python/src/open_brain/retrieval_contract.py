@@ -63,7 +63,7 @@ PromotionState: TypeAlias = Literal[
 ]
 EpistemicStatus: TypeAlias = Literal["declared", "missing", "invalid"]
 ProfileName: TypeAlias = Literal[
-    "bead-orchestrator",
+    "delivery-orchestrator",
     "claude-wake-up",
     "ios-mobile-readonly",
     "compatibility",
@@ -92,14 +92,14 @@ PROMOTION_STATES: set[str] = {
     "legacy_unlabeled",
 }
 PROFILE_NAMES: set[str] = {
-    "bead-orchestrator",
+    "delivery-orchestrator",
     "claude-wake-up",
     "ios-mobile-readonly",
     "compatibility",
 }
 WORK_OBJECT_KINDS: set[str] = {
     "project",
-    "bead",
+    "issue",
     "session",
     "agent",
     "mobile_client",
@@ -686,7 +686,7 @@ def retrieval_contract_json_schema() -> dict[str, Any]:
                 write_back=write_back_denied,
             ),
             _profile_rule(
-                "bead-orchestrator",
+                "delivery-orchestrator",
                 permissions={
                     "type": "object",
                     "additionalProperties": False,
@@ -1340,9 +1340,9 @@ def profile_retrieval_contract(
             write_back=WriteBackContract(allowed=False),
             profile="ios-mobile-readonly",
         )
-    if profile == "bead-orchestrator":
+    if profile == "delivery-orchestrator":
         resolved = _coerce_work_object(
-            work_object, default_kind="bead", default_id="unspecified-bead"
+            work_object, default_kind="issue", default_id="unspecified-issue"
         )
         return RetrievalContract(
             version=RETRIEVAL_CONTRACT_SCHEMA_VERSION,
@@ -1381,7 +1381,7 @@ def profile_retrieval_contract(
                 requires_memory_write_proposal=True,
                 allowed_expected_uses=frozenset({"evidence"}),
             ),
-            profile="bead-orchestrator",
+            profile="delivery-orchestrator",
         )
     if profile == "claude-wake-up":
         # Identity/constraint may elevate only through a ledger projection.

@@ -20,8 +20,8 @@ sys.path.insert(0, str(HOOK_SCRIPTS))
 @pytest.fixture()
 def fake_worktree(tmp_path):
     """Create a fake worktree directory structure."""
-    # Structure: <base>/.claude/worktrees/bead-open-brain-abc/<worktree>
-    worktree_path = tmp_path / ".claude" / "worktrees" / "bead-open-brain-abc"
+    # Structure: <base>/.claude/worktrees/feature-open-brain-abc/<worktree>
+    worktree_path = tmp_path / ".claude" / "worktrees" / "feature-open-brain-abc"
     worktree_path.mkdir(parents=True)
     return worktree_path
 
@@ -119,28 +119,6 @@ class TestWorktreeDetection:
 
         result = worktree_turn_log._is_worktree(str(tmp_path / "src"))
         assert result is False
-
-
-# ─── Bead ID extraction ────────────────────────────────────────────────────────
-
-
-class TestBeadIdExtraction:
-    def test_extracts_bead_id_from_path(self):
-        import worktree_turn_log
-
-        path = "/home/user/.claude/worktrees/bead-open-brain-krx/src"
-        assert worktree_turn_log._extract_bead_id(path) == "open-brain-krx"
-
-    def test_extracts_bead_id_with_numbers(self):
-        import worktree_turn_log
-
-        path = "/repos/.claude/worktrees/bead-open-brain-9tt"
-        assert worktree_turn_log._extract_bead_id(path) == "open-brain-9tt"
-
-    def test_returns_none_when_no_match(self, tmp_path):
-        import worktree_turn_log
-
-        assert worktree_turn_log._extract_bead_id(str(tmp_path)) is None
 
 
 # ─── Transcript parsing ────────────────────────────────────────────────────────
@@ -387,7 +365,7 @@ class TestJsonlOutput:
 
         assert line["session_id"] == "sess-123"
         assert line["hook_type"] == "Stop"
-        assert line["bead_id"] == "open-brain-abc"
+        assert "bead_id" not in line
         assert line["agent"] == "claude-code"
         assert "ts" in line
         assert "user_input_excerpt" in line
@@ -479,7 +457,7 @@ class TestMainRepoRoot:
         import worktree_turn_log
 
         git_dir = tmp_path / ".git"
-        worktrees_dir = git_dir / "worktrees" / "bead-open-brain-abc"
+        worktrees_dir = git_dir / "worktrees" / "feature-open-brain-abc"
         worktrees_dir.mkdir(parents=True)
 
         with patch("worktree_turn_log._git_run", return_value=str(worktrees_dir)):
@@ -501,19 +479,19 @@ class TestMainRepoRoot:
 
         Simulates a linked worktree scenario:
           Main repo:   <tmp_path>/main-repo/
-          Worktree:    <tmp_path>/main-repo/.claude/worktrees/bead-open-brain-abc/
-          git-common-dir returns <tmp_path>/main-repo/.git/worktrees/bead-open-brain-abc
-          Expected worktree field: .claude/worktrees/bead-open-brain-abc
+          Worktree:    <tmp_path>/main-repo/.claude/worktrees/feature-open-brain-abc/
+          git-common-dir returns <tmp_path>/main-repo/.git/worktrees/feature-open-brain-abc
+          Expected worktree field: .claude/worktrees/feature-open-brain-abc
         """
         import worktree_turn_log
 
         # Build directory structure
         main_repo = tmp_path / "main-repo"
         git_dir = main_repo / ".git"
-        wt_git_dir = git_dir / "worktrees" / "bead-open-brain-abc"
+        wt_git_dir = git_dir / "worktrees" / "feature-open-brain-abc"
         wt_git_dir.mkdir(parents=True)
 
-        worktree_path = main_repo / ".claude" / "worktrees" / "bead-open-brain-abc"
+        worktree_path = main_repo / ".claude" / "worktrees" / "feature-open-brain-abc"
         worktree_path.mkdir(parents=True)
 
         hook_data = {
@@ -542,7 +520,7 @@ class TestMainRepoRoot:
         line = json.loads(output_file.read_text(encoding="utf-8").strip())
 
         # Must be relative to main repo root, NOT "."
-        assert line["worktree"] == ".claude/worktrees/bead-open-brain-abc"
+        assert line["worktree"] == ".claude/worktrees/feature-open-brain-abc"
         assert line["worktree"] != "."
 
 

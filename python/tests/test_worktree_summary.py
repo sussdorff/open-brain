@@ -44,8 +44,7 @@ SAMPLE_TURNS = [
 ]
 
 SAMPLE_BODY = {
-    "worktree": ".claude/worktrees/bead-open-brain-krx",
-    "bead_id": "open-brain-krx",
+    "worktree": ".claude/worktrees/feature-open-brain-krx",
     "project": "open-brain",
     "turns": SAMPLE_TURNS,
 }
@@ -173,7 +172,7 @@ class TestApiWorktreeSessionSummary:
 
     @pytest.mark.asyncio
     async def test_background_task_metadata_contains_expected_fields(self, mock_dl):
-        """Background task stores worktree, bead_id, agent, turn_count, last_ts in metadata."""
+        """Background task stores worktree, agent, turn_count, last_ts in metadata."""
         mock_summary = {"title": "T", "content": "C", "narrative": "N"}
 
         with patch("open_brain.server.get_dl", return_value=mock_dl):
@@ -184,11 +183,27 @@ class TestApiWorktreeSessionSummary:
 
         call_args = mock_dl.save_memory.call_args[0][0]
         meta = call_args.metadata
-        assert meta["worktree"] == ".claude/worktrees/bead-open-brain-krx"
-        assert meta["bead_id"] == "open-brain-krx"
+        assert meta["worktree"] == ".claude/worktrees/feature-open-brain-krx"
+        assert "bead_id" not in meta
         assert meta["agent"] == "claude-code"
         assert meta["turn_count"] == 3
         assert meta["last_ts"] == "2026-04-17T10:42:18Z"
+
+    @pytest.mark.asyncio
+    async def test_background_task_ignores_legacy_work_item_field(self, mock_dl):
+        """An older client that still sends bead_id gets a summary without it."""
+        mock_summary = {"title": "T", "content": "C", "narrative": "N"}
+        legacy_body = {**SAMPLE_BODY, "bead_id": "open-brain-krx"}
+
+        with patch("open_brain.server.get_dl", return_value=mock_dl):
+            with patch("open_brain.server.llm_complete", new_callable=AsyncMock, return_value="{}"):
+                with patch("open_brain.server.parse_llm_json", return_value=mock_summary):
+                    from open_brain.server import _process_worktree_session_summary
+                    await _process_worktree_session_summary(legacy_body)
+
+        meta = mock_dl.save_memory.call_args[0][0].metadata
+        assert "bead_id" not in meta
+        assert meta["worktree"] == ".claude/worktrees/feature-open-brain-krx"
 
     @pytest.mark.asyncio
     async def test_background_task_truncates_long_turns_text(self, mock_dl):

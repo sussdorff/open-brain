@@ -377,63 +377,32 @@ class TestMaterializePromote:
 
 
 class TestMaterializeScaffold:
-    def test_scaffold_calls_bd_create(self):
-        """scaffold action runs bd create with title and description."""
+    def test_scaffold_delegates_issue_creation_without_running_a_process(self):
+        """scaffold creates no work item itself; it hands off to a hosted issue."""
         memory = _make_memory(1, title="Fix the thing", content="We should fix the thing")
 
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "Created issue open-brain-42\n"
-        mock_result.stderr = ""
-
-        with patch("open_brain.data_layer.materialize.subprocess.run", return_value=mock_result) as mock_run:
+        with patch("subprocess.run") as mock_run:
             result = materialize_scaffold(memory)
 
+        mock_run.assert_not_called()
         assert result.success is True
         assert result.action == "scaffold"
-        assert "open-brain-42" in result.detail
+        assert result.memory_id == 1
+        assert "ccore tracker create" in result.detail
 
-        # Verify bd was called with correct args
-        call_args = mock_run.call_args[0][0]
-        assert "bd" in call_args
-        assert "create" in call_args
-        assert any("Fix the thing" in arg for arg in call_args)
+    @pytest.mark.asyncio
+    async def test_execute_triage_actions_scaffold_spawns_no_process(self):
+        """The scaffold branch of execute_triage_actions shells out to nothing."""
+        memory = _make_memory(7, title="Task")
+        action = TriageAction(action="scaffold", memory_id=7, reason="todo",
+                              memory_type="observation", memory_title="Task")
 
-    def test_scaffold_handles_bd_failure(self):
-        """scaffold returns failure result when bd exits non-zero."""
-        memory = _make_memory(1, title="Task")
+        with patch("subprocess.run") as mock_run:
+            results = await execute_triage_actions([action], {7: memory}, AsyncMock())
 
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        mock_result.stdout = ""
-        mock_result.stderr = "Error: bd not initialized"
-
-        with patch("open_brain.data_layer.materialize.subprocess.run", return_value=mock_result):
-            result = materialize_scaffold(memory)
-
-        assert result.success is False
-        assert "bd create failed" in result.detail
-
-    def test_scaffold_handles_bd_not_found(self):
-        """scaffold returns failure when bd command is not found."""
-        memory = _make_memory(1, title="Task")
-
-        with patch("open_brain.data_layer.materialize.subprocess.run", side_effect=FileNotFoundError()):
-            result = materialize_scaffold(memory)
-
-        assert result.success is False
-        assert "not found" in result.detail
-
-    def test_scaffold_handles_timeout(self):
-        """scaffold returns failure on timeout."""
-        import subprocess
-        memory = _make_memory(1, title="Task")
-
-        with patch("open_brain.data_layer.materialize.subprocess.run", side_effect=subprocess.TimeoutExpired("bd", 30)):
-            result = materialize_scaffold(memory)
-
-        assert result.success is False
-        assert "timed out" in result.detail
+        mock_run.assert_not_called()
+        assert [(r.action, r.success) for r in results] == [("scaffold", True)]
+        assert "ccore tracker create" in results[0].detail
 
 
 # ─── Test: materialize archive ────────────────────────────────────────────────

@@ -691,7 +691,7 @@ async def resolve_paperless_reference(document_id: int) -> str:
     "Do NOT leave text minimal while putting all substance in narrative. "
     "title: short headline (1 line). subtitle: secondary label, tags, or category hint. "
     "narrative: optional prose context or reasoning that SUPPLEMENTS text (also embedded). Use for background story or 'why'. "
-    "session_ref: optional stable identifier (e.g. bead ID or 'session-YYYY-MM-DD'). When type='session_summary' "
+    "session_ref: optional stable identifier (e.g. an issue ref such as 'cognovis/open-brain#4' or 'session-YYYY-MM-DD'). When type='session_summary' "
     "and session_ref is set, re-calling with the same session_ref updates the existing memory instead of inserting a duplicate. "
     "is_test: set to true to skip persistence (returns mock response, useful for integration tests). "
     "DOMAIN SCHEMAS — structured metadata by type: "
@@ -1780,7 +1780,7 @@ async def list_lifecycle_actions(
     description="Record the reviewed state of a persisted lifecycle proposal. "
     "Allowed states: staged, resolved, needs_review, failed. Resolved records a reviewed "
     "outcome; it does not prove or execute materialization. This changes only the ledger; "
-    "it never materializes, archives, writes files, creates beads, or deletes memories. "
+    "it never materializes, archives, writes files, creates work items, or deletes memories. "
     "Params: action_id, state, note"
 )
 @logged_tool
@@ -1800,7 +1800,7 @@ async def set_lifecycle_action_state(
 @mcp.tool(
     description="Execute materialization for triage actions. "
     "promote→writes to ~/.claude/projects/<project>/MEMORY.md. "
-    "scaffold→runs bd create to make a task/bead. "
+    "scaffold→creates nothing; the caller creates a hosted issue with `ccore tracker create`. "
     "archive→sets memory priority to 0.1. "
     "merge→delegates to refine_memories. "
     "keep→no-op. "
@@ -1841,7 +1841,7 @@ async def materialize_memories(
 
 @mcp.tool(
     description="Run the safe memory lifecycle pipeline: decay → triage → stage for review. "
-    "Never materializes, archives, writes files, or creates beads. Repeated runs stage each memory "
+    "Never materializes, archives, writes files, or creates work items. Repeated runs stage each memory "
     "at most once for the active policy version. A dry run previews but does not populate the queue. "
     "Returns decay and staging summaries. "
     "Params: scope, dry_run"
@@ -2775,8 +2775,7 @@ async def api_worktree_session_summary(request: Request) -> JSONResponse:
     """Ingest a batch of worktree session turns and generate a session summary.
 
     Body schema:
-        worktree (str): path to the worktree (e.g. '.claude/worktrees/bead-x7s')
-        bead_id (str, optional): bead identifier
+        worktree (str): path to the worktree (e.g. '.claude/worktrees/feature-x7s')
         project (str, required): project name
         turns (list, required, non-empty): list of turn dicts with ts, agent, session_id,
             user_input_excerpt, assistant_summary_excerpt, tool_calls fields
@@ -2804,7 +2803,6 @@ async def _process_worktree_session_summary(body: dict) -> None:
     try:
         project = body.get("project", "unknown")
         worktree = body.get("worktree", "")
-        bead_id = body.get("bead_id")
         turns = body.get("turns", [])
 
         # Filter to valid dicts only — skip any malformed entries
@@ -2881,8 +2879,6 @@ Respond with ONLY valid JSON, no markdown fences."""
             "turn_count": len(valid_turns),
             "last_ts": last_ts,
         }
-        if bead_id is not None:
-            metadata["bead_id"] = bead_id
 
         dl = get_dl()
         if session_ref:

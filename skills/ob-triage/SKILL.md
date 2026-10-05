@@ -3,18 +3,19 @@ name: ob-triage
 description: >-
   use when: manually reviewing open-brain memories with human-in-the-loop
   approval — classify keep/merge/archive/delete/promote, route promotes to
-  marketplace primitives via the matching *-forge skill, scaffold beads from
-  observations.
+  marketplace primitives via the matching *-forge skill, turn actionable
+  observations into hosted issues via ccore tracker.
   NOT for: scheduled or silent lifecycle maintenance (use memory-heartbeat);
   writing new memories (use ob-migrate or ingest-content).
   boundary: ob-triage is interactive (AskUserQuestion per action); memory-
   heartbeat is autonomous (cron-triggered, silent when QUIET).
-version: 0.3.0
+version: 0.4.0
 requires_standards:
   - open-brain/cli-routing
   - open-brain/memory-status-conventions
 requires:
   - mcp:open-brain
+  - skill:intake
   - skill:library
   - skill:skill-forge
   - skill:standard-forge
@@ -100,7 +101,7 @@ AskUserQuestion:
 **Archive/Delete** question:
 ```
 AskUserQuestion:
-  question: "#10608 'Session Summary v2026.03.14' — Release notes, Docker-publish bead close.
+  question: "#10608 'Session Summary v2026.03.14' — Release notes, Docker-publish issue close.
              Grund: Transient session record, info in git tags. Was tun?"
   header: "#10608"
   options:
@@ -164,7 +165,7 @@ Branch on the result:
   - "Discard" / "Keep as memory"
 
 ob-triage must **never** hard-code marketplace names or topic-to-marketplace mappings.
-That logic lives in `library/meta` (see bead CL-744).
+That logic lives in `library/meta`.
 
 **Stage B.1 — Third-party (read-only) source handling**
 
@@ -196,13 +197,13 @@ scaffold. No "merge editor" — Edit applies the change directly.
 ```
 AskUserQuestion:
   question: "#10570 'API rate limiting fehlt noch' (observation, open-brain)
-             Vorgeschlagener Bead: 'Implement API rate limiting' (feature, P3)
-             Erstellen?"
+             Vorgeschlagenes Issue: 'Implement API rate limiting' (feature)
+             in cognovis/open-brain. Erstellen?"
   header: "Scaffold"
   options:
-    - label: "Erstellen"       description: "Bead mit vorgeschlagenem Titel/Prio anlegen"
-    - label: "Ändern"          description: "Titel, Typ oder Prio anpassen vor Erstellung"
-    - label: "Ablehnen"        description: "Kein Bead erstellen"
+    - label: "Erstellen"       description: "Hosted Issue mit vorgeschlagenem Ziel anlegen"
+    - label: "Ändern"          description: "Ziel, Typ oder Repository anpassen vor Erstellung"
+    - label: "Ablehnen"        description: "Kein Issue erstellen"
 ```
 
 ### Step 4: Execute Approved Actions
@@ -275,13 +276,25 @@ tool executed an effect. This transition does not replace the memory
    - `"open-brain/hooks/memory-heartbeat"`
 
    **Never edit `library/meta/library.yaml`** from this skill — catalog
-   inventory refresh is `lib catalog sync`'s job (see bead CL-744).
+   inventory refresh is `lib catalog sync`'s job.
 
    Fallback (rare): if Stage B fell through to the CLAUDE.md one-liner escape
    hatch, record as `materialized_to: "CLAUDE.md (<file>): <one-liner summary>"`
    and skip the forge + commit steps.
 
-5. **Scaffold**: Run `bd create` with the approved parameters.
+5. **Scaffold**: Create a hosted issue in the tracker of the memory's
+   repository. The server-side `materialize_memories` scaffold action creates
+   nothing; it only reports this handoff.
+
+   1. Resolve the repository: `ccore repo resolve <memory project> --json`. Use
+      `.data.repository.key` (for example `cognovis/open-brain`). If it returns a
+      typed failure such as `repo_unknown`, ask the user for the repository key.
+   2. Author the issue body with the `intake` skill from the memory text and
+      the approved goal and type. `intake` validates the body before creation.
+   3. Create it: `ccore tracker create --repo <key> --body-file <body file> --json`.
+      Read the issue ref from the top-level `ref` field.
+   4. Update the memory with `status: materialized` and
+      `materialized_to: "<owner/repo#N>"` per the status-conventions standard.
 
 After execution, call `mcp__open-brain__materialize_memories` with `dry_run=false`
 for any remaining server-side state updates (priority changes, etc.).
@@ -299,7 +312,7 @@ Triage complete:
 - 1 deleted
 - 1 promoted → cognovis-core/standards/python-uv-sync
 - 1 promoted → open-brain/skills/ob-search (update)
-- 1 scaffolded → bead open-brain-xyz
+- 1 scaffolded → cognovis/open-brain#123
 
 Pending commits (no auto-push):
 - ~/code/library/cognovis-core: 1 commit
@@ -320,7 +333,7 @@ Pending commits (no auto-push):
   commits per marketplace in Step 5
 - **Never edit `library/meta/library.yaml`** — catalog inventory is `lib catalog sync`'s job
 - **Promote is ALWAYS individual** — never en-bloc, marketplace + content must be approved
-- **Scaffold is ALWAYS individual** — bead creation needs explicit approval
+- **Scaffold is ALWAYS individual** — issue creation needs explicit approval
 - **Merge must show the merge text** — user needs to see what the result will be
 - **Archive vs Delete are separate categories** — don't conflate them
 - **Keep needs no approval** — just list titles for transparency
@@ -367,7 +380,7 @@ see above) because learnings always need an explicit materialization target or d
 - A marketplace primitive (skill / standard / agent / guardrail / prompt / script /
   model-standard / golden-prompt) via the matching forge, written into a writable
   marketplace chosen by `lib catalog match`
-- A bead (for actionable follow-up work, via `bd create`)
+- A hosted issue (for actionable follow-up work, via `intake` and `ccore tracker create`)
 - Discarded (if superseded, duplicate, or no longer relevant)
 - (Narrow exception) A CLAUDE.md / AGENTS.md one-liner — only for project-hard-facts
   that cannot reasonably become a primitive (deployment URL, language hard-boundary, etc.)

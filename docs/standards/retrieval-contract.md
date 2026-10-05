@@ -104,9 +104,9 @@ within the configured estimate; genuinely tiny budgets fail closed.
 
 ## Consumer profiles
 
-### bead-orchestrator
+### delivery-orchestrator
 
-- Work object: `bead`
+- Work object: `issue` (a hosted issue, for example `cognovis/open-brain#4`)
 - Authoritative sources: `open-brain.memories`, `open-brain.session_summaries`
 - Permissions: read + proposal-gated write-back; no high authority
 - Compiled context: evidence/context (plus organizational errors/project where declared)

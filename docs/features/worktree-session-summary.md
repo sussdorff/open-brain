@@ -4,23 +4,22 @@ POST /api/worktree-session-summary endpoint that ingests turn logs from a worktr
 
 ## Was
 
-The worktree session summary feature provides a high-level synthesis endpoint for capturing the essence of a multi-turn coding session. Instead of storing individual turn logs, it accepts a batch of turns (with user input, assistant response, tools used, and timing), uses Claude Haiku to generate a concise summary covering what was worked on, key decisions, and outcomes, and persists the result as a `session_summary` memory with metadata linking back to the worktree, bead, and individual session IDs.
+The worktree session summary feature provides a high-level synthesis endpoint for capturing the essence of a multi-turn coding session. Instead of storing individual turn logs, it accepts a batch of turns (with user input, assistant response, tools used, and timing), uses Claude Haiku to generate a concise summary covering what was worked on, key decisions, and outcomes, and persists the result as a `session_summary` memory with metadata linking back to the worktree and individual session IDs.
 
 ## Für wen
 
 Worktree orchestration tools and hooks that need to:
 
-- **Capture session context at hand-off** — Save a summary when transitioning between worktrees or closing a bead, so that future sessions can quickly recall what was done
-- **Track bead progress** — Store turn summaries with bead_id in metadata for project management and retrospectives
-- **Enable cross-session learning** — Memories are searchable, so future work can query "how did we solve this before in bead-X?"
+- **Capture session context at hand-off** — Save a summary when transitioning between worktrees or finishing a work item, so that future sessions can quickly recall what was done
+- **Enable cross-session learning** — Memories are searchable, so future work can query "how did we solve this before in this worktree?"
 - **Audit and traceability** — Metadata captures worktree path, agent, turn count, and timestamp range for compliance and debugging
 
 **Use cases:**
 
 - **At end of worktree session** — Plugin hook calls POST /api/worktree-session-summary with accumulated turns before closing worktree
 - **Subagent completion** — When a subagent finishes, capture its turns to preserve decision-making for the parent session
-- **Bead closure** — Before marking a bead complete, synthesize final session turns into memory for retrospective analysis
-- **Session reconstruction** — Search for past summaries by bead_id or worktree path to understand what was tried and why
+- **Work item completion** — Before closing a work item, synthesize final session turns into memory for retrospective analysis
+- **Session reconstruction** — Search for past summaries by worktree path to understand what was tried and why
 
 ## Wie es funktioniert
 
@@ -30,8 +29,7 @@ Worktree orchestration tools and hooks that need to:
 
 ```json
 {
-  "worktree": ".claude/worktrees/bead-open-brain-x7s",
-  "bead_id": "open-brain-x7s",
+  "worktree": ".claude/worktrees/feature-open-brain-x7s",
   "project": "open-brain",
   "turns": [
     {
@@ -65,8 +63,7 @@ Worktree orchestration tools and hooks that need to:
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| **worktree** | string | optional | Path to worktree (e.g., `.claude/worktrees/bead-x7s`); stored in metadata for traceability |
-| **bead_id** | string | optional | Bead identifier (e.g., `open-brain-x7s`); stored in metadata if provided |
+| **worktree** | string | optional | Path to worktree (e.g., `.claude/worktrees/feature-x7s`); stored in metadata for traceability |
 | **project** | string | **required** | Project name (validates at request level; 400 if missing) |
 | **turns** | array | **required, non-empty** | List of turn objects (400 if empty or missing) |
 
@@ -135,9 +132,8 @@ The saved memory includes structured metadata:
 
 | Key | Type | Notes |
 |-----|------|-------|
-| **worktree** | string | Path from request (e.g., `.claude/worktrees/bead-x7s`) |
+| **worktree** | string | Path from request (e.g., `.claude/worktrees/feature-x7s`) |
 | **agent** | string | Agent name from last turn |
-| **bead_id** | string | From request (only if provided) |
 | **turn_count** | integer | Total number of turns in batch |
 | **last_ts** | ISO8601 | Timestamp of final turn |
 
@@ -149,9 +145,9 @@ On failure: Exception logged with full traceback; memory is not saved.
 
 ## Zusammenspiel
 
-- **Plugin hooks** — Orchestration layers call this endpoint when a worktree session ends or a bead completes
-- **Memory search** — Future sessions can query by bead_id or project to find past summaries
-- **Metadata filtering** — Search API supports filtering by metadata, allowing queries like "worktree contains bead-x7s"
+- **Plugin hooks** — Orchestration layers call this endpoint when a worktree session ends or a work item completes
+- **Memory search** — Future sessions can query by worktree or project to find past summaries
+- **Metadata filtering** — Search API supports filtering by metadata, allowing queries like "worktree contains feature-x7s"
 - **Session context** — session_ref allows multiple turns from different sub-sessions to be linked back to a single logical work unit
 - **LLM enrichment** — Haiku generates title and narrative; entity extraction and classification (if enabled) happen post-save like other memory types
 
@@ -163,7 +159,7 @@ On failure: Exception logged with full traceback; memory is not saved.
 2. **Missing project** — Returns 400 (validated at request level, not in background task)
 3. **No unique session_ids** — session_ref is set to null (memory saved normally)
 4. **Haiku timeout or error** — Exception caught in background task; logged but no memory saved (silent failure to avoid blocking caller)
-5. **Optional bead_id** — Metadata only includes bead_id if provided (not stored as null)
+5. **Unknown request fields** — Ignored and not stored; older clients that still send a work-item ID field get a summary without it
 6. **Multiple agents in turns** — Last turn's agent is used for metadata.agent field
 
 ### Performance & Timeouts
@@ -226,6 +222,6 @@ If you need OpenAPI inclusion, convert the endpoint to use the standard FastAPI 
 ## Related Features
 
 - **Memory lifecycle** — Saved summaries are subject to decay and triage like any other memory (can be promoted, archived, merged)
-- **Session search** — Summaries are searchable by project, session_ref, bead_id (via metadata filtering)
+- **Session search** — Summaries are searchable by project, session_ref, worktree (via metadata filtering)
 - **Entity extraction** — If entity extraction is enabled post-save, summaries may be enriched with extracted entities
-- **Metadata filtering** — search() and triage_memories() support metadata_filter to find summaries by worktree, bead_id, or agent
+- **Metadata filtering** — search() and triage_memories() support metadata_filter to find summaries by worktree or agent

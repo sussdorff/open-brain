@@ -376,7 +376,7 @@ def _mutation_corpus() -> list[dict[str, Any]]:
         ("ios-mobile-readonly", {"permissions": {
             "read": True, "write_back": False, "allow_high_authority": True
         }}),
-        ("bead-orchestrator", {"write_back": {
+        ("delivery-orchestrator", {"write_back": {
             "allowed": False,
             "requires_memory_write_proposal": True,
             "allowed_expected_uses": ["evidence"],
@@ -396,7 +396,7 @@ def _mutation_corpus() -> list[dict[str, Any]]:
     for profile in (
         "compatibility",
         "ios-mobile-readonly",
-        "bead-orchestrator",
+        "delivery-orchestrator",
         "claude-wake-up",
     ):
         expanded = profile_retrieval_contract(

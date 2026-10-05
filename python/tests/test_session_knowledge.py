@@ -506,14 +506,12 @@ class TestSessionKnowledgeCapture:
             assert provenance.get("expected_use") != "instruction"
 
     @pytest.mark.asyncio
-    async def test_unfinished_work_never_creates_tracker_or_bead_calls(self) -> None:
+    async def test_unfinished_work_never_creates_work_items(self) -> None:
         from open_brain import session_knowledge
 
-        assert not hasattr(session_knowledge, "create_bead")
-        assert not hasattr(session_knowledge, "bd_create")
         source = Path(session_knowledge.__file__).read_text(encoding="utf-8")
-        assert "bd create" not in source
-        assert "create_bead" not in source
+        assert "subprocess" not in source
+        assert "tracker create" not in source
 
 
 # ─── AC5: typed-role retrieval ───────────────────────────────────────────────

@@ -120,7 +120,7 @@ Memories flow through a defined lifecycle from creation to long-term storage:
                     ▼
               ┌──────────────┐  Write to persistent targets:
  Materialize─►│ MEMORY.md    │  - Project memory files
-              │ bd create    │  - Work item (bead/issue)
+              │ issue handoff│  - Hosted issue (caller runs ccore tracker)
               │ standards    │  - Coding standards
               │ skills       │  - Agent skills
               └──────────────┘

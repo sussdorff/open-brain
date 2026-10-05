@@ -144,7 +144,7 @@ def decode_project_name(folder_name: str) -> str:
 
     Examples (on /Users/malte):
       -Users-malte-code-mira           -> mira
-      -Users-malte-code-ai-beads       -> ai-beads
+      -Users-malte-code-ai-tools       -> ai-tools
       -Users-malte-code-open-brain     -> open-brain
       -Users-malte                     -> home
       -Users-malte-Documents-cognovis-Kunden-ATR -> Kunden-ATR

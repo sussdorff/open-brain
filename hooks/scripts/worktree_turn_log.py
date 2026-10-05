@@ -6,7 +6,6 @@ Only activates when running inside a Claude Code worktree
 """
 
 import json
-import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -19,17 +18,6 @@ from pathlib import Path
 def _is_worktree(cwd: str) -> bool:
     """Return True if cwd is inside a Claude Code worktree."""
     return ".claude/worktrees/" in cwd
-
-
-# ─── Bead ID extraction ───────────────────────────────────────────────────────
-
-
-def _extract_bead_id(path: str) -> str | None:
-    """Extract bead ID from a worktree path segment like 'bead-open-brain-krx'."""
-    match = re.search(r"(?:^|/)\.claude/worktrees/bead-([a-z0-9][a-z0-9-]+?)(?:/|$)", path)
-    if match:
-        return match.group(1)
-    return None
 
 
 # ─── Transcript parsing ───────────────────────────────────────────────────────
@@ -250,9 +238,6 @@ def handle(hook_data: dict) -> dict | None:
     transcript_path = Path(transcript_path_str) if transcript_path_str else Path("/nonexistent")
     turn_data = _parse_transcript(transcript_path)
 
-    # Extract bead_id from path
-    bead_id = _extract_bead_id(cwd)
-
     # Derive worktree root from cwd (handles subdirectory cwds correctly)
     worktree_root = _get_worktree_root(cwd) or cwd
 
@@ -276,7 +261,6 @@ def handle(hook_data: dict) -> dict | None:
         "parent_session_id": parent_session_id,
         "hook_type": hook_type,
         "worktree": worktree_rel,
-        "bead_id": bead_id,
         "user_input_excerpt": turn_data["user_input_excerpt"],
         "assistant_summary_excerpt": turn_data["assistant_summary_excerpt"],
         "tool_calls": turn_data["tool_calls"],

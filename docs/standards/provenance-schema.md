@@ -96,7 +96,7 @@ Every new memory write receives an epistemic classification.
   instruction-grade use. Raw callers cannot set `expected_use=instruction`
   without an allowed Memory-Write Judge outcome on that write (or preservation
   of an already instruction-grade prior state). Promotion authority is owned by
-  a later bead and is not implied here.
+  later work and is not implied here.
 
 ## Coverage and legacy backfill
 

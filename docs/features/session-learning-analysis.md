@@ -300,7 +300,7 @@ Apart from its dedicated analysis-run ledger, it does not:
 - change memory or lifecycle status;
 - change priority;
 - save extracted memories;
-- create beads or other work items;
+- create work items;
 - edit standards or skills;
 - activate a scheduler.
 

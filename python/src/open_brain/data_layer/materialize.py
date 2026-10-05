@@ -1,9 +1,8 @@
-"""Materialization of triage actions: promote to files, scaffold beads, archive."""
+"""Materialization of triage actions: promote to files, hand off scaffolds, archive."""
 
 from __future__ import annotations
 
 import logging
-import subprocess
 from pathlib import Path
 
 from open_brain.data_layer.interface import (
@@ -86,75 +85,24 @@ def materialize_promote(memory: Memory, project: str | None = None) -> Materiali
         )
 
 
+SCAFFOLD_HANDOFF_DETAIL = (
+    "Delegated: open-brain creates no work items. Create a hosted issue with "
+    "`ccore tracker create --repo OWNER/REPO --body-file FILE`."
+)
+
+
 def materialize_scaffold(memory: Memory) -> MaterializeActionResult:
-    """Create a bead/task via `bd create` for a scaffold-action memory."""
-    title = memory.title or f"Memory {memory.id}"
-    description = memory.content or memory.narrative or ""
+    """Hand a scaffold-action memory off to the hosted issue workflow.
 
-    cmd = [
-        "bd",
-        "create",
-        f"--title={title}",
-        "--type=task",
-        f"--description={description}",
-    ]
-
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-
-        if result.returncode != 0:
-            error_msg = result.stderr.strip() or result.stdout.strip() or "non-zero exit code"
-            logger.warning("bd create failed for memory %d: %s", memory.id, error_msg)
-            return MaterializeActionResult(
-                memory_id=memory.id,
-                action="scaffold",
-                success=False,
-                detail=f"bd create failed: {error_msg}",
-            )
-
-        # Parse bead ID from output (bd typically prints something like "Created issue XXX-NNN")
-        output = result.stdout.strip()
-        bead_id: str | None = None
-        for line in output.splitlines():
-            parts = line.split()
-            for part in parts:
-                # Match patterns like "open-brain-42" or "pvv-1" or "XXX-NNN"
-                if "-" in part and any(c.isdigit() for c in part):
-                    bead_id = part
-                    break
-            if bead_id:
-                break
-
-        detail = f"Created bead {bead_id}" if bead_id else f"Scaffolded (output: {output})"
-        logger.info("Scaffolded memory %d → bead %s", memory.id, bead_id)
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="scaffold",
-            success=True,
-            detail=detail,
-        )
-    except subprocess.TimeoutExpired:
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="scaffold",
-            success=False,
-            detail="bd create timed out",
-        )
-    except FileNotFoundError:
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="scaffold",
-            success=False,
-            detail="bd command not found",
-        )
-    except Exception as err:
-        logger.error("Scaffold error for memory %d: %s", memory.id, err)
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="scaffold",
-            success=False,
-            detail=f"Unexpected error: {err}",
-        )
+    open-brain does not create work items. The caller that reviews the
+    scaffold proposal creates the hosted issue with `ccore tracker create`.
+    """
+    return MaterializeActionResult(
+        memory_id=memory.id,
+        action="scaffold",
+        success=True,
+        detail=SCAFFOLD_HANDOFF_DETAIL,
+    )
 
 
 async def materialize_archive(

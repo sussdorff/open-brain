@@ -29,8 +29,8 @@ provenance:
 The data layer stores this under `metadata.provenance.origin`. `producer`
 identifies the writer; `source_ref` identifies the source event or artifact and
 must be a stable namespaced string. The parent `metadata.provenance` object also
-retains epistemic citation fields written by the Memory-Write Judge. A bead ID
-may be useful metadata, but it is not a substitute for the agent-session
+retains epistemic citation fields written by the Memory-Write Judge. An issue
+ref may be useful metadata, but it is not a substitute for the agent-session
 reference and is not required.
 
 ## Session-summary writer catalog
@@ -89,7 +89,7 @@ it restores historical rows byte-for-byte instead of creating new knowledge.
 Keep scheduled and lifecycle processing disabled. Roll out in this order:
 
 1. Deploy the new write contract.
-2. Smoke-test one beadless Session Close, one direct `ob save` with
+2. Smoke-test one Session Close without an issue ref, one direct `ob save` with
    `--source-ref`, and one external ingestion path.
 3. Run `ob provenance report` and inspect the explicit,
    deterministic-backfill, inferred, and unresolved counts.
@@ -119,7 +119,7 @@ The handoff is: keep writing `session_summary` until the producer switches to
 `docs/features/session-knowledge-capture.md` and
 `skills/session-knowledge-capture/SKILL.md`.
 
-## Related beads
+## Related work items
 
 - `open-brain-d4n` — introduced `summarize_transcript_turns` and the
   original behavioral allowlist test.
