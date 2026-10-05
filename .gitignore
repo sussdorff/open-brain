@@ -11,13 +11,8 @@ __pycache__/
 htmlcov/
 .venv/
 
-# Dolt database files (added by bd init)
-.dolt/
 *.db
 src-ts-DEPRECATED/
-
-# Beads issue tracker (local, syncs via Dolt)
-.beads/
 
 # Claude Code user config
 
@@ -28,9 +23,6 @@ src-ts-DEPRECATED/
 .agents/standards/
 .agents/agents/
 .agents/prompts/
-
-# Beads JSONL export is local; Dolt is the source of truth.
-.beads/issues.jsonl
 
 # session-close runtime artifacts (never source of truth, must not be committed)
 .session-close.lock
@@ -44,12 +36,6 @@ session-close-summary.txt
 
 # Local intake scratch (never commit)
 .intake/
-
-
-# Beads runtime locks and local credential (machine-specific)
-/.beads.gate.lock
-/.beads/*.gate.lock
-/.beads/.beads-credential-key
 
 # Claude Code local runtime caches
 /.claude/anatomy.json
