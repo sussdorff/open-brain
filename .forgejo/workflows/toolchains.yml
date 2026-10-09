@@ -1,0 +1,27 @@
+name: Toolchains
+# No path filters: the check compares declarations against the latest upstream
+# releases, so a new toolchain release can fail it without any change in this
+# repository.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: toolchains-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check-toolchain-versions:
+    runs-on: atlas
+    timeout-minutes: 10
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # GITHUB_TOKEN is deliberately not set: on Forgejo it holds a Forgejo token,
+      # and the checker would send it to api.github.com.
+      - name: Check toolchain versions
+        run: python3 .agents/standards/toolchains/scripts/check_toolchain_versions.py

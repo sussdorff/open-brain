@@ -5,7 +5,7 @@
  * SQLite database and imports them into the Postgres schema.
  *
  * Usage:
- *   DATABASE_URL=... VOYAGE_API_KEY=... tsx scripts/migrate-from-sqlite.ts <sqlite-path>
+ *   DATABASE_URL=... VOYAGE_API_KEY=... bun scripts/migrate-from-sqlite.ts <sqlite-path>
  *
  * Options:
  *   --dry-run       Print counts without writing to Postgres
@@ -13,7 +13,7 @@
  *   --batch=N       Embedding batch size (default: 64)
  */
 
-import Database from "better-sqlite3";
+import { Database } from "bun:sqlite";
 import pg from "pg";
 
 // ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ const EMBED_BATCH_SIZE = parseInt(
 );
 
 if (!SQLITE_PATH) {
-  console.error("Usage: tsx scripts/migrate-from-sqlite.ts <sqlite-path>");
+  console.error("Usage: bun scripts/migrate-from-sqlite.ts <sqlite-path>");
   console.error("  DATABASE_URL must be set");
   process.exit(1);
 }

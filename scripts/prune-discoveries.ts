@@ -5,7 +5,7 @@
  * Facts are stored in metadata->'facts' as a JSONB array.
  *
  * Usage:
- *   DATABASE_URL=... tsx scripts/prune-discoveries.ts [--force] [--min-facts=3]
+ *   DATABASE_URL=... bun scripts/prune-discoveries.ts [--force] [--min-facts=3]
  *
  * Options:
  *   --force         Actually delete (default is dry-run)

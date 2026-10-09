@@ -412,7 +412,7 @@ docker compose -f docker-compose.service.yml up -d
 
 ### 3. Bare Metal
 
-For direct installation without Docker:
+For direct installation without Docker. Keep uv on the latest release (`uv self update`) and Python on the latest 3.14 patch (`uv python upgrade 3.14`) before installing.
 
 ```bash
 uv tool install --python 3.14 --index-url https://git.cognovis.de/api/packages/cognovis/pypi/simple open-brain

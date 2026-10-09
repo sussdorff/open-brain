@@ -6,8 +6,8 @@ Thank you for your interest in contributing to open-brain! This document provide
 
 ### Prerequisites
 
-- Python 3.13+ (3.14 recommended)
-- [uv](https://docs.astral.sh/uv/) for dependency management
+- Python 3.14 or newer, on the latest patch of its minor line (`uv python install 3.14`, then `uv python upgrade`)
+- The latest released [uv](https://docs.astral.sh/uv/) for dependency management (`uv self update`)
 - Postgres 17+ with pgvector extension (or use Docker)
 - A [Voyage AI](https://www.voyageai.com/) API key for embeddings
 
@@ -29,7 +29,7 @@ uv auth login https://git.cognovis.de \
 Keep the token in `uv`'s authentication store; never commit it, add it to a
 project `.env` file, or use a package-write token for dependency resolution.
 
-Operators install the published wheel from the Cognovis PyPI index:
+Operators install the published wheel from the Cognovis PyPI index. Keep uv on the latest release (`uv self update`) and Python on the latest 3.14 patch (`uv python upgrade 3.14`) before installing.
 
 ```bash
 uv tool install --python 3.14 --index-url https://git.cognovis.de/api/packages/cognovis/pypi/simple open-brain
@@ -39,6 +39,12 @@ uv tool install --python 3.14 --index-url https://git.cognovis.de/api/packages/c
 # Clone the canonical Forgejo origin
 git clone https://git.cognovis.de/cognovis/open-brain.git
 cd open-brain
+
+# Install the git hooks: pre-commit runs the fast test suite, pre-push runs
+# the toolchain version check (scripts/dev/preflight.sh). With a global
+# core.hooksPath (fleet hosts: ~/.githooks) nothing is installed; the global
+# pre-push already runs scripts/dev/preflight.sh.
+bash scripts/install-hooks.sh
 
 # Install dependencies
 cd python

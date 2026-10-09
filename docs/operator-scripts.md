@@ -22,6 +22,11 @@ developer checks, local batch jobs, and Claude Code hook internals.
 | Server bootstrap | `python/scripts/create_user.py` | Keep as a server-local bootstrap helper. Promote later only if an authenticated admin API is introduced. |
 | Hook runtime (Claude Code) | `hooks/scripts/*` | Keep as hook internals. Human-facing behavior belongs in skills or `ob`; hook plumbing should not be exposed as stable CLI. |
 
+The TypeScript scripts (`scripts/*.ts`) run on the latest released Bun, not
+Node: install dependencies with `bun install`, run a script with
+`bun scripts/<name>.ts`, and keep Bun current with `bun upgrade`.
+`bunx --bun tsc --noEmit -p tsconfig.json` type-checks them against `@types/bun`.
+
 ## Promotion Criteria
 
 Promote a script into `ob` when all are true:

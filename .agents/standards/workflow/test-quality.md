@@ -1,3 +1,10 @@
+---
+requires_standards:
+  - python-cli-patterns/test-suite-upkeep
+  - workflow
+  - typescript/test-suite-upkeep
+---
+
 # Test Quality
 
 What counts as a test worth keeping is owned by the installed `tdd` skill, not by
@@ -7,7 +14,7 @@ that apply to every repository here.
 ## The method lives in the `tdd` skill
 
 Read `SKILL.md`, `tests.md` and `mocking.md` of the installed `tdd` skill from the
-first root that exists, project-local before global:
+first root that has a readable `SKILL.md`, project-local before global:
 
 ```text
 <repo>/.agents/skills/tdd   <repo>/.claude/skills/tdd

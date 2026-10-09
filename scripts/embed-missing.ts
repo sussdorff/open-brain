@@ -2,7 +2,7 @@
  * Embed all memories that don't have embeddings yet.
  *
  * Usage:
- *   DATABASE_URL=... VOYAGE_API_KEY=... VOYAGE_MODEL=... tsx scripts/embed-missing.ts
+ *   DATABASE_URL=... VOYAGE_API_KEY=... VOYAGE_MODEL=... bun scripts/embed-missing.ts
  */
 
 import pg from "pg";

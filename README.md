@@ -119,6 +119,7 @@ docker compose -f docker-compose.service.yml up -d
 **Python package server (local/bare-metal):**
 
 Use this on the server host when you already have Postgres + pgvector running and want the same installed `ob` command to launch the server.
+Keep uv on the latest release (`uv self update`) and Python on the latest 3.14 patch (`uv python upgrade 3.14`) before installing.
 
 ```bash
 uv tool install --python 3.14 --index-url https://git.cognovis.de/api/packages/cognovis/pypi/simple open-brain
@@ -156,7 +157,7 @@ Save the raw token — it is shown exactly once.
 
 ### 3. Install and configure the CLI
 
-Run this on every machine where you want to use the CLI. If you did not already install `ob` for the Python package server path:
+Run this on every machine where you want to use the CLI. Keep uv on the latest release (`uv self update`) and Python on the latest 3.14 patch (`uv python upgrade 3.14`) before installing. If you did not already install `ob` for the Python package server path:
 
 ```bash
 uv tool install --python 3.14 --index-url https://git.cognovis.de/api/packages/cognovis/pypi/simple open-brain
