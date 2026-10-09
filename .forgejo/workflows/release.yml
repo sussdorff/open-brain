@@ -1,12 +1,15 @@
 name: Release
 
+# cognovis-release releases open-brain after a pull request lands and pushes
+# the release tag itself (.cognovis/repo.toml, scripts/release/package.py), so
+# a pushed tag starts no run here. This manual dispatch for an existing tag is
+# a fallback only until open-brain has released once through cognovis-release;
+# then this workflow is removed (cognovis/cognovis-platform#208).
 on:
-  push:
-    tags: ["v[0-9]*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish (for example v0.29.0)
+        description: Existing release tag to publish (for example v0.34.0)
         required: true
         type: string
 

@@ -2,7 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [unreleased]
+This file ends with the last SemVer release, 0.34.0. From 2026.10.0 on,
+cognovis-release releases open-brain after each landed pull request with a
+CalVer version, and its release notes are the texts of the landed pull requests
+(see `AGENTS.md`, section "Releasing"). This file receives no new entries.
 
 ## [0.34.0] - 2026-09-28
 

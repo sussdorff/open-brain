@@ -70,6 +70,14 @@ uv auth login https://git.cognovis.de \
 the repository, an image, or shell history. CI and Docker builds receive their
 read-only credential separately and do not require operator configuration.
 
+### Versions
+
+The `open-brain` package is released by cognovis-release after each landed pull
+request that changes it, with a CalVer version `YYYY.M.MICRO` (tag
+`vYYYY.MM.MICRO`). The first CalVer release is `2026.10.0`; it follows the last
+SemVer release `0.34.0`, so `uv tool upgrade open-brain` moves to it. The
+release notes are the texts of the landed pull requests.
+
 ### 1. Start the server
 
 You need a Postgres instance with the pgvector extension, and a [Voyage AI](https://www.voyageai.com/) API key.
@@ -671,7 +679,7 @@ more local entries than it displays by default (`max(limit*5, 50)`); use
 - [Operator Script Promotion Policy](docs/operator-scripts.md) — which scripts become stable `ob` commands and which stay as scripts
 - [Contributing](CONTRIBUTING.md) — development setup, PR process, coding guidelines
 - [Security](SECURITY.md) — vulnerability reporting, security considerations
-- [Changelog](CHANGELOG.md) — version history
+- [Changelog](CHANGELOG.md) — version history up to the last SemVer release, 0.34.0
 
 ## License
 

@@ -1,0 +1,30 @@
+# The package cognovis-release builds and publishes from this repository
+# (cognovis/cognovis-platform#208). cognovis-release reads this file from the
+# commit it releases and runs `script` under script contract version 1; see
+# docs/services/cognovis-release.md "Package releases" in cognovis-platform.
+# `path` minus `exclude` is the git pathspec that decides whether a landed
+# commit releases the package and which commits its release notes list.
+#
+# The wheel is built from python/ alone: hatchling reads python/pyproject.toml,
+# packages python/src/open_brain and honours python/.gitignore. Tests, the
+# operator scripts in python/scripts/ and the development lock never reach the
+# wheel; neither do the TypeScript scripts, the Dockerfile or the docs.
+
+[[release.package]]
+product = "open-brain"
+distribution = "open-brain"
+path = "python/"
+exclude = ["python/tests/", "python/scripts/", "python/uv.lock"]
+tag_prefix = ""
+script = "scripts/release/package.py"
+
+[landing]
+# `ccore pr merge` waits for CI on the landed commit before it moves main.
+# cognovis-release runs no gate of its own for a package (it trusts the
+# repository CI), so a commit must not reach main before CI passed on it.
+# CI runs the non-integration test suite on every pushed branch and pull
+# request (.forgejo/workflows/ci.yml), so the squashed landing candidate
+# `ccore pr merge` pushes to the feature branch reports its own status;
+# the toolchain check (.forgejo/workflows/toolchains.yml) reports on the
+# pull request head as well.
+wait_for_ci = true

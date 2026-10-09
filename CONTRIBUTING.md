@@ -116,6 +116,18 @@ docs(readme): update quick start instructions
 4. Submit a PR with a clear description of what and why
 5. Address any review feedback
 
+### Releases
+
+There is no manual release step. After a pull request lands, cognovis-release
+releases the `open-brain` package if the landed commit touches it
+(`.cognovis/repo.toml`): it assigns the next CalVer version (`YYYY.M.MICRO`,
+tag `vYYYY.MM.MICRO`), builds the wheel with `scripts/release/package.py`,
+publishes it to the Cognovis package index and tags the commit. Do not bump the
+version, add a `CHANGELOG.md` entry for a release, or push a release tag; the
+pull request description becomes the release note. An operator catches up a
+missed release with `cognovis-release open-brain` on the operator host. See
+`AGENTS.md`, section "Releasing".
+
 ### PR Description Template
 
 ```

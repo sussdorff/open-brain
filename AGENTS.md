@@ -29,6 +29,40 @@ cp -rf source dest          # NOT: cp -r source dest
 - `apt-get` - use `-y` flag
 - `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
 
+## Releasing
+
+cognovis-release releases the `open-brain` Python package after a pull request
+lands (cognovis/cognovis-platform#208). `ccore pr merge` calls
+`cognovis-release landed` on the operator host for the landed commit, and every
+landed commit that touches the package's paths is released and published in
+that run. Do not prepare a release commit, bump a version, edit `CHANGELOG.md`
+for a release, or push a release tag by hand.
+
+- `.cognovis/repo.toml` declares the package: product `open-brain`,
+  distribution `open-brain`, paths `python/` except `python/tests/`,
+  `python/scripts/` and `python/uv.lock`, no tag prefix. Its `[landing]`
+  section makes `ccore pr merge` wait for CI, because the release runs no gate
+  of its own.
+- Versions are CalVer, `YYYY.M.MICRO` (first `2026.10.0`), tagged
+  `vYYYY.MM.MICRO` with the month zero-padded in the tag only. cognovis-release
+  assigns the version and tags the released commit; the SemVer tags up to
+  `v0.34.0` are history and do not continue.
+- cognovis-release runs `scripts/release/package.py` (script contract
+  version 1) from the repository root: `build` stamps the version into
+  `python/pyproject.toml` and builds the one wheel, `publish` uploads it to the
+  Forgejo package index. The version committed in `python/pyproject.toml` is
+  not the released version.
+- The release notes are the texts of the pull requests that landed since the
+  previous release; write the pull request description for that reader.
+- Manual catch-up, for a landed commit that was not released, on the operator
+  host: `cognovis-release open-brain`.
+- The pull request that moved open-brain to cognovis-release touches no package
+  path, so landing it releases nothing. The first transport release after this
+  migration is made by `cognovis-release open-brain` on the operator host.
+- `.forgejo/workflows/release.yml` no longer starts on a pushed tag. Its manual
+  `workflow_dispatch` for an existing tag stays until that first transport
+  release; the dispatch-only workflow is removed after it.
+
 ## Session Completion
 
 Use the installed session-close skill and `ccore session-close` in the active
