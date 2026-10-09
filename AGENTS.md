@@ -56,12 +56,9 @@ for a release, or push a release tag by hand.
   previous release; write the pull request description for that reader.
 - Manual catch-up, for a landed commit that was not released, on the operator
   host: `cognovis-release open-brain`.
-- The pull request that moved open-brain to cognovis-release touches no package
-  path, so landing it releases nothing. The first transport release after this
-  migration is made by `cognovis-release open-brain` on the operator host.
-- `.forgejo/workflows/release.yml` no longer starts on a pushed tag. Its manual
-  `workflow_dispatch` for an existing tag stays until that first transport
-  release; the dispatch-only workflow is removed after it.
+- No workflow publishes the package. The former tag-triggered
+  `.forgejo/workflows/release.yml` and its `cliff.toml` are removed; the first
+  transport release was 2026.10.0.
 
 ## Session Completion
 

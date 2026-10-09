@@ -468,23 +468,18 @@ def test_the_repository_declares_the_package_cognovis_release_admits():
     assert declaration["landing"]["wait_for_ci"] is True
 
 
-def test_a_pushed_release_tag_starts_no_tag_workflow():
-    """cognovis-release pushes the tags; a tag workflow must not race it.
+def test_cognovis_release_is_the_only_route_that_publishes_the_package():
+    """open-brain released through cognovis-release (2026.10.0), so the old
+    tag workflow and its changelog config are removed and no Forgejo workflow
+    uploads to the package index (cognovis/cognovis-platform#208)."""
+    workflows = REPO_ROOT / ".forgejo" / "workflows"
 
-    Until open-brain has released once through cognovis-release, only a
-    manual dispatch with an existing tag runs the old workflow.
-    """
-    import yaml
-
-    data = yaml.safe_load(
-        (REPO_ROOT / ".forgejo" / "workflows" / "release.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    # PyYAML reads the bare key `on` as the boolean True.
-    triggers = data[True]
-    assert set(triggers) == {"workflow_dispatch"}
-    assert triggers["workflow_dispatch"]["inputs"]["tag"]["required"] is True
+    assert not (workflows / "release.yml").exists()
+    assert not (REPO_ROOT / "cliff.toml").exists()
+    for workflow in sorted(workflows.glob("*.y*ml")):
+        body = workflow.read_text(encoding="utf-8")
+        assert "twine" not in body, workflow.name
+        assert "api/packages/cognovis/pypi" not in body, workflow.name
 
 
 def test_an_unknown_distribution_is_refused_before_any_command(tmp_path, capsys):
