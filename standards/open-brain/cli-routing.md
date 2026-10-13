@@ -27,54 +27,19 @@ Verify: `ob doctor`
 |---|---|---|
 | `ob search <query>` | Hybrid search (vector + FTS) | `ob search "ADR database migration" --limit=5` |
 | `ob concept <query>` | Semantic-only (vector) search | `ob concept "authentication patterns"` |
-| `ob save <text>` | Save a new observation | `ob save "Decided to use JWT" --type=decision --project=mira --source-ref=agent-session:codex:<session-id>` |
+| `ob save <text>` | Save a new observation | `ob save "Decided to use JWT" --type=decision --project=mira --source-ref=agent-session:<harness>:<session-id>` |
 | `ob provenance report` | Inspect origin coverage without writes | `ob provenance report` |
-| `ob get <id>` | Fetch full observation by ID | `ob get mem_abc123` |
+| `ob get <id> [<id> ...]` | Fetch full observations by ID | `ob get 27733` |
 | `ob context` | Recent session context | `ob context --project=library --limit=10` |
 | `ob timeline` | Timeline view of memories | `ob timeline --project=mira` |
 | `ob stats` | Database statistics | `ob stats` |
 | `ob doctor` | Server diagnostics | `ob doctor` |
-| `ob update <id>` | Update existing memory | `ob update mem_abc123 --title="New title"` |
+| `ob update <id>` | Update existing memory | `ob update 27733 --title="New title"` |
 | `ob ingest` | Ingest from external sources | `ob ingest --help` |
 | `ob people <sub>` | Manage people memories | `ob people list` |
 
-All subcommands support `--json` for machine-readable output.
-
-## Common Patterns
-
-### Save a session summary
-
-```bash
-ob save "Implemented X, discovered Y, decided Z because W." \
-  --type=session_summary \
-  --project=<project-name> \
-  --title="Session outcome" \
-  --producer=session-close \
-  --source-ref=agent-session:<harness>:<session-id>
-```
-
-### Recall past work before starting
-
-```bash
-ob search "topic or feature area" --limit=5
-ob context --project=<project-name>
-```
-
-### Save an architectural decision
-
-```bash
-ob save "Use hosted issues for work tracking; ccore tracker is the only client." \
-  --type=decision \
-  --project=library \
-  --title="ADR: Hosted issues for work tracking" \
-  --source-ref=agent-session:<harness>:<session-id>
-```
-
-### Search with filters
-
-```bash
-ob search "deployment" --project=mira --type=session_summary --limit=10
-```
+`--json` is a global option before the subcommand, for example
+`ob --json search "query" --limit=5` or `ob --json get 27733`.
 
 ## When to Use MCP Instead
 
@@ -92,6 +57,9 @@ harness agents — they should rely on the `ob` CLI instead.
 ## Consumers
 
 Skills and agents that need open-brain memory operations declare this standard
-via `requires_standards: [open-brain/cli-routing]` in their frontmatter. The
-standards-loader hook injects this file when any of the triggers in
-`_triggers.yml` match the active prompt.
+via `requires_standards: [open-brain/cli-routing]` in their frontmatter.
+Published consumers also declare `requires: [standard:open-brain/cli-routing]`
+in the source catalog, so Library installs it at
+`.agents/standards/open-brain/cli-routing.md` alongside those consumers.
+The owning project's existing `_triggers.yml` remains a legacy local loader
+route; catalog consumers do not depend on keyword injection.

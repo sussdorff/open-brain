@@ -1,5 +1,12 @@
 # Agent Instructions
 
+## Tool usage content
+
+This repository owns the `ob-cli`, `people-query` and `daily-brief` skills and
+the `open-brain-http-client` standard. Read [Library content](docs/library-content.md)
+for the source catalog, provenance and install/sync route. Authored sources live
+under `skills/` and `standards/`; installed copies are managed by Library.
+
 Work items for this project are hosted issues in the repository's Forgejo
 tracker. Use `ccore tracker` (`list`, `show`, `create --body-file`, `update`,
 `close`) and refer to them as `cognovis/open-brain#N`. Do not keep markdown TODO

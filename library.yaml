@@ -1,0 +1,89 @@
+catalog_identity: https://git.cognovis.de/cognovis/open-brain
+catalogs:
+- name: cognovis-open-brain
+  source: https://git.cognovis.de/cognovis/open-brain
+  content_types:
+  - skills
+  - standards
+library:
+  skills:
+  - name: daily-brief
+    description: Produce an evidence-based daily or date-range project brief from Git, hosted issues
+      and Open Brain, and save it in Open Brain.
+    source: https://git.cognovis.de/cognovis/open-brain/raw/branch/main/skills/daily-brief/SKILL.md
+    metadata:
+      library:
+        source_catalog: cognovis-open-brain
+        inventory: manual
+        plane: dev
+      provenance:
+        repository: cognovis/library-core
+        commit: 7c1f546b17a36032977c3a42c272f21c783f32f5
+        path: skills/daily-brief/SKILL.md
+    tags:
+    - tier:domain
+    tracking: committed
+  - name: ob-cli
+    description: Search or save open-brain memories with ob in coding sessions; use MCP for mobile
+      and administrative operations.
+    source: https://git.cognovis.de/cognovis/open-brain/raw/branch/main/skills/ob-cli/SKILL.md
+    metadata:
+      library:
+        source_catalog: cognovis-open-brain
+        inventory: manual
+        plane: dev
+      provenance:
+        repository: cognovis/library-core
+        commit: 7c1f546b17a36032977c3a42c272f21c783f32f5
+        path: skills/ob-cli/SKILL.md
+    tags:
+    - tier:domain
+    tracking: committed
+    requires:
+    - standard:open-brain/cli-routing
+  - name: people-query
+    description: Query open-brain people-aware MCP tools to find discussions, stale contacts, and
+      mentions for a named person.
+    source: https://git.cognovis.de/cognovis/open-brain/raw/branch/main/skills/people-query/SKILL.md
+    metadata:
+      library:
+        source_catalog: cognovis-open-brain
+        inventory: manual
+        plane: dev
+      provenance:
+        repository: cognovis/library-core
+        commit: 7c1f546b17a36032977c3a42c272f21c783f32f5
+        path: skills/people-query/SKILL.md
+    tags:
+    - tier:domain
+    tracking: committed
+  standards:
+  - name: open-brain/cli-routing
+    description: Select Open Brain CLI, MCP or HTTP by context and use the supported CLI syntax.
+    source: https://git.cognovis.de/cognovis/open-brain/raw/branch/main/standards/open-brain/cli-routing.md
+    metadata:
+      library:
+        source_catalog: cognovis-open-brain
+        inventory: manual
+        plane: dev
+    tags:
+    - tier:domain
+    - category:standard
+    tracking: committed
+  - name: open-brain-http-client
+    description: Open Brain HTTP client routing
+    source:
+      https://git.cognovis.de/cognovis/open-brain/raw/branch/main/standards/open-brain/open-brain-http-client.md
+    metadata:
+      library:
+        source_catalog: cognovis-open-brain
+        inventory: manual
+        plane: dev
+      provenance:
+        repository: cognovis/library-core
+        commit: 7c1f546b17a36032977c3a42c272f21c783f32f5
+        path: standards/open-brain-http-client.md
+    tags:
+    - tier:domain
+    - category:standard
+    tracking: committed
