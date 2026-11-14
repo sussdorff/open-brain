@@ -24,4 +24,4 @@ jobs:
       # GITHUB_TOKEN is deliberately not set: on Forgejo it holds a Forgejo token,
       # and the checker would send it to api.github.com.
       - name: Check toolchain versions
-        run: python3 .agents/standards/toolchains/scripts/check_toolchain_versions.py
+        run: python3 scripts/toolchains/check_toolchain_versions.py

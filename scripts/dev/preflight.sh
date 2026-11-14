@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Pre-push preflight for this repository: block the push when a toolchain
-# declaration is older than the latest release (the library-core toolchains
-# standard).
+# declaration is older than the latest release.
 #
 # The fleet hook ~/.githooks/pre-push runs this script when present;
 # .githooks/pre-push delegates here for clones with core.hooksPath=.githooks,
@@ -12,7 +11,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 status=0
-output="$(python3 .agents/standards/toolchains/scripts/check_toolchain_versions.py </dev/null 2>&1)" || status=$?
+output="$(python3 scripts/toolchains/check_toolchain_versions.py </dev/null 2>&1)" || status=$?
 if [ "$status" -ne 0 ]; then
   echo "preflight: toolchains check failed (exit $status)" >&2
   printf '%s\n' "$output" >&2

@@ -69,12 +69,12 @@ echo "PASS: scripts/dev/preflight.sh and .githooks/pre-push are executable"
 # whose exit code the test controls and which reports its cwd and stdin.
 make_sandbox_repo() {
     local repo="$1"
-    mkdir -p "$repo/scripts/dev" "$repo/.githooks" "$repo/.agents/standards/toolchains/scripts"
+    mkdir -p "$repo/scripts/dev" "$repo/.githooks" "$repo/scripts/toolchains"
     git -C "$repo" init -q
     cp "$INSTALL_HOOKS" "$repo/scripts/install-hooks.sh"
     cp "$REPO_SRC/scripts/dev/preflight.sh" "$repo/scripts/dev/preflight.sh"
     cp "$REPO_SRC/.githooks/pre-push" "$repo/.githooks/pre-push"
-    cat > "$repo/.agents/standards/toolchains/scripts/check_toolchain_versions.py" << 'EOF'
+    cat > "$repo/scripts/toolchains/check_toolchain_versions.py" << 'EOF'
 import os
 import sys
 
