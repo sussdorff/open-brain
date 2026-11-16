@@ -4,12 +4,12 @@
   "description": "Postgres+pgvector memory system with MCP server for AI assistants",
   "type": "module",
   "dependencies": {
-    "dotenv": "^17.3.1",
-    "pg": "^8.20.0"
+    "dotenv": "^17.4.2",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.2",
-    "@types/pg": "^8.18.0",
+    "@types/bun": "^1.4.4",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.9.3"
   }
 }

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 status=0
-output="$(python3 scripts/toolchains/check_toolchain_versions.py </dev/null 2>&1)" || status=$?
+output="$(ccore toolchains check </dev/null 2>&1)" || status=$?
 if [ "$status" -ne 0 ]; then
   echo "preflight: toolchains check failed (exit $status)" >&2
   printf '%s\n' "$output" >&2

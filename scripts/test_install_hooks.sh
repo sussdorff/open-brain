@@ -64,23 +64,26 @@ echo "=== Test: the tracked pre-push entry points are executable ==="
 [ -x "$REPO_SRC/.githooks/pre-push" ] || fail ".githooks/pre-push is missing or not executable"
 echo "PASS: scripts/dev/preflight.sh and .githooks/pre-push are executable"
 
+# A stub `ccore` first on PATH stands in for `ccore toolchains check`: the test
+# controls its exit code, and it reports its arguments, cwd and stdin.
+mkdir -p "$SANDBOX/bin"
+cat > "$SANDBOX/bin/ccore" << 'EOF'
+#!/usr/bin/env bash
+echo "stub-checker-output cwd=$(pwd) args=[$*] stdin=[$(cat)]"
+exit "${STUB_CHECKER_EXIT:-0}"
+EOF
+chmod +x "$SANDBOX/bin/ccore"
+export PATH="$SANDBOX/bin:$PATH"
+
 # Build a sandbox repository with the same layout as this one: the installer,
-# the tracked preflight and .githooks/pre-push, and a stub toolchain checker
-# whose exit code the test controls and which reports its cwd and stdin.
+# the tracked preflight and .githooks/pre-push.
 make_sandbox_repo() {
     local repo="$1"
-    mkdir -p "$repo/scripts/dev" "$repo/.githooks" "$repo/scripts/toolchains"
+    mkdir -p "$repo/scripts/dev" "$repo/.githooks"
     git -C "$repo" init -q
     cp "$INSTALL_HOOKS" "$repo/scripts/install-hooks.sh"
     cp "$REPO_SRC/scripts/dev/preflight.sh" "$repo/scripts/dev/preflight.sh"
     cp "$REPO_SRC/.githooks/pre-push" "$repo/.githooks/pre-push"
-    cat > "$repo/scripts/toolchains/check_toolchain_versions.py" << 'EOF'
-import os
-import sys
-
-print("stub-checker-output cwd=" + os.getcwd() + " stdin=[" + sys.stdin.read().strip() + "]")
-sys.exit(int(os.environ.get("STUB_CHECKER_EXIT", "0")))
-EOF
 }
 
 hooks_dir_of() {
@@ -115,6 +118,7 @@ for code in 0 1 2; do
 done
 grep -q 'stub-checker-output' "$SANDBOX/preflight-1.log" || { cat "$SANDBOX/preflight-1.log"; fail "preflight did not print the checker output on failure"; }
 grep -q 'stdin=\[\]' "$SANDBOX/preflight-1.log" || { cat "$SANDBOX/preflight-1.log"; fail "the checker received the hook's stdin"; }
+grep -q 'args=\[toolchains check\]' "$SANDBOX/preflight-1.log" || { cat "$SANDBOX/preflight-1.log"; fail "preflight did not run ccore toolchains check"; }
 echo "PASS: preflight.sh propagates exit 0/1/2, prints the output on failure, gives the checker no stdin"
 
 echo "=== Test: preflight.sh runs the check from the repository root ==="
