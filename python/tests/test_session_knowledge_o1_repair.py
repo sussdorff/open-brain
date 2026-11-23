@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,14 +19,7 @@ from open_brain.data_layer.interface import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
-SKILL_PATH = REPO_ROOT / "skills" / "session-knowledge-capture" / "SKILL.md"
-FIXTURE_PATH = (
-    REPO_ROOT
-    / "skills"
-    / "session-knowledge-capture"
-    / "tests"
-    / "capture-request.fixture.json"
-)
+FIXTURE_PATH = Path(__file__).resolve().parent / "session-knowledge-capture-request.fixture.json"
 TEST_ACTOR = "test-actor"
 
 
@@ -562,30 +551,6 @@ class TestO109SessionSummaryInfluenceUnchanged:
         )
         memory.project_name = "open-brain"
         assert classify_requested_influence(memory) == "evidence"
-
-
-# ─── O1-10 ────────────────────────────────────────────────────────────────────
-
-
-class TestO110PortableSkillValidator:
-    def test_skill_strict_validation_is_portable_or_skipped(self) -> None:
-        configured = os.environ.get("SKILL_FORGE_VALIDATE_SKILL")
-        candidates = [
-            Path(configured) if configured else None,
-            Path(shutil.which("validate-skill.py") or ""),
-            Path.home() / ".agents/skills/skill-forge/scripts/validate-skill.py",
-            Path.home() / ".claude/skills/skill-forge/scripts/validate-skill.py",
-        ]
-        validator = next((path for path in candidates if path and path.is_file()), None)
-        if validator is None:
-            pytest.skip("skill-forge validate-skill.py not available on this machine")
-        result = subprocess.run(
-            [sys.executable, str(validator), str(SKILL_PATH), "--strict"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
 
 
 # ─── O1-11 ────────────────────────────────────────────────────────────────────

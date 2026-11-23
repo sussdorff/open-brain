@@ -2,12 +2,12 @@
 
 ## Tool usage content
 
-This repository owns the `ob-cli`, `people-query` and `daily-brief` skills and
-the `open-brain-http-client` standard. Read [Library content](docs/library-content.md)
-for the source catalog, provenance and install/sync route. Authored sources live
-under `skills/` and `standards/`. The repository keeps no installed copy of a
-Library skill, agent or standard: those come from the `cognovis` plugin, named
-`/cognovis:<skill>` and `cognovis:<agent>` where the bare name does not resolve.
+The skills, agents and standards for working with Open Brain, such as `ob-cli`
+and `ingest-content`, come from the `cognovis` plugin; their source is
+`cognovis/library` (ADR-0052 there). Call them `/cognovis:<skill>` and
+`cognovis:<agent>` where the bare name does not resolve. This repository keeps
+no skill, agent or standard, neither authored nor installed: it holds the
+server, the `ob` CLI and the hook scripts under `hooks/`.
 
 Work items for this project are hosted issues in the repository's Forgejo
 tracker. Use `ccore tracker` (`list`, `show`, `create --body-file`, `update`,

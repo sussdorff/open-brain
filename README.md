@@ -11,7 +11,6 @@
 - **Target state:** Stays a separate repository.
 <!-- cognovis-map:end -->
 
-[![CI](https://github.com/sussdorff/open-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/sussdorff/open-brain/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue.svg)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/protocol-MCP-green.svg)](https://modelcontextprotocol.io/)
@@ -56,7 +55,6 @@ See [docs/architecture.md](docs/architecture.md) for detailed diagrams and techn
 ## Installation
 
 The canonical origin and development git repository is `https://git.cognovis.de/cognovis/open-brain`.
-`https://github.com/sussdorff/open-brain` is a public read-only mirror, not origin.
 
 open-brain has two installable components:
 
@@ -96,9 +94,10 @@ You need a Postgres instance with the pgvector extension, and a [Voyage AI](http
 **Standalone (includes Postgres):**
 
 ```bash
-# Download the compose file and example config
-curl -O https://raw.githubusercontent.com/sussdorff/open-brain/main/docker-compose.yml
-curl -O https://raw.githubusercontent.com/sussdorff/open-brain/main/.env.example
+# Clone the repository for the compose file and example config
+# (the Forgejo repository needs a signed-in account)
+git clone https://git.cognovis.de/cognovis/open-brain.git
+cd open-brain
 cp .env.example .env
 ```
 
@@ -127,8 +126,8 @@ curl http://localhost:8091/health
 **Service-only (bring your own Postgres):**
 
 ```bash
-curl -O https://raw.githubusercontent.com/sussdorff/open-brain/main/docker-compose.service.yml
-curl -O https://raw.githubusercontent.com/sussdorff/open-brain/main/.env.example
+git clone https://git.cognovis.de/cognovis/open-brain.git
+cd open-brain
 cp .env.example .env
 # Edit .env, then:
 docker compose -f docker-compose.service.yml pull
@@ -402,43 +401,16 @@ Memory is segmented by `project`, not by user. This works well for individual us
 
 **Planned**: Shared memory with user attribution — memories tagged by author, visible to all authenticated users, filterable by contributor.
 
-## Library Marketplace
+## Agent Skills and Hooks
 
-open-brain is registered as a marketplace in [`the-library`](https://github.com/disler/the-library) (`cognovis/library` fork). The repo's top-level `skills/` and `hooks/` directories are the harness-neutral source primitives; the meta library installs them into any harness (Claude Code, Codex, …) via `/library use`. The marketplace `source` is the canonical Forgejo origin; `https://github.com/sussdorff/open-brain` is a public read-only mirror.
-
-Register the marketplace once in your `library.yaml`:
-
-```yaml
-marketplaces:
-  - name: open-brain
-    source: https://git.cognovis.de/cognovis/open-brain
-    description: open-brain memory store with skills+hooks for memory capture
-    type: git
-```
-
-Then install primitives on demand:
-
-```bash
-/library use ob-search             # MCP-backed memory search skill
-/library use ob-triage             # Human-in-the-loop memory triage
-/library use ob-migrate            # Memory migration (JSONL/Markdown/interactive)
-/library use ingest-content        # URL ingestion to curated_content
-/library use memory-heartbeat      # Periodic memory lifecycle pipeline
-/library use open-brain-hooks      # Claude/Codex memory hooks bundle
-```
+The skills agents use to work with open-brain, such as `ob-cli` and
+`ingest-content`, live in `cognovis/library` and ship in the `cognovis` plugin
+(ADR-0052 there). This repository keeps the server, the `ob` CLI and the hook
+scripts under `hooks/`; it carries no skill, agent or standard copies.
 
 For bulk Obsidian/Markdown vault migration (historical Second Brain notes), use the standalone
 importer: `python -m open_brain.second_brain_import <vault_path> [--apply]`. See
-`docs/features/second-brain-import.md` for the full reference. For interactive single-note
-capture, `ob-migrate` is the right tool.
-
-Memory CLI routing rules and `save_memory` conventions live in the standards
-`open-brain/cli-routing`, `open-brain/memory-write-patterns`, and
-`open-brain/memory-status-conventions` (auto-loaded via `requires_standards`).
-
-Code-intelligence tooling (`smart_search` / `smart_outline` / `smart_unfold`)
-moved to the `cognovis-core` marketplace as `/library use code-navigator` —
-the scripts have no functional relationship to open-brain memory.
+`docs/features/second-brain-import.md` for the full reference.
 
 The `open-brain-hooks` guardrail installs the harness-specific manifest from `hooks/`: Claude Code uses `hooks/hooks.json`, while Codex uses `hooks/hooks.codex.json`. Source paths are resolved to the library cache, so there is no symlinking into `plugin/`, no `claude plugin add`, and no marketplace.json manifest.
 

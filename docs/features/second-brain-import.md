@@ -9,8 +9,8 @@ apply semantics and a machine-readable reconciliation report.
 ## When to Use This
 
 Use the vault importer when you want to migrate a collection of Markdown notes (Obsidian vault
-or compatible format) into open-brain in bulk. For single-note or interactive capture, use the
-`ob-migrate` skill instead.
+or compatible format) into open-brain in bulk. For a single note, save it with `ob` (the
+`ob-cli` skill of the `cognovis` plugin); the former `ob-migrate` skill was dropped.
 
 ---
 
@@ -231,7 +231,7 @@ evidence artifact is at `artifacts/second-brain-cutover-report.json`.
 ## Notes and Limitations
 
 - The importer is a standalone migration module. It does not implement the ingest adapter
-  registry protocol; for interactive single-note capture, use `ob-migrate`.
+  registry protocol; for a single note, use `ob` (see the `ob-cli` skill).
 - Wikilink resolution is vault-local. Cross-vault links are reported as unresolved.
 - The `--apply` flag is required for any database writes. Without it, the command is always
   a safe read-only dry run.

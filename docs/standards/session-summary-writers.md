@@ -116,8 +116,7 @@ The external `ccore session-close` producer is not modified in this repository.
 The handoff is: keep writing `session_summary` until the producer switches to
 `capture_session_knowledge` with the same
 `agent-session:<harness>:<session-id>` identity. See
-`docs/features/session-knowledge-capture.md` and
-`skills/session-knowledge-capture/SKILL.md`.
+`docs/features/session-knowledge-capture.md`.
 
 ## Related work items
 

@@ -17,7 +17,7 @@ from open_brain.memory_write_proposal import (
 )
 
 
-EVAL_SUITE = Path(__file__).resolve().parents[2] / "agents" / "memory-write-judge-eval.json"
+EVAL_SUITE = Path(__file__).resolve().parent / "memory-write-judge-eval.json"
 
 
 def _load_cases() -> list[dict]:

@@ -1,5 +1,9 @@
 # Memory Migration Skill: /ob-migrate
 
+> Retired: the `ob-migrate` skill was dropped (cognovis/library#2034, ADR-0052
+> there). Use `python -m open_brain.second_brain_import` for bulk vault imports.
+> This page records how the skill worked.
+
 Bootstrap or extend open-brain memory by migrating knowledge from prior context or external files.
 
 ## Was
@@ -130,6 +134,6 @@ Memory migration uses the existing `save_memory` MCP tool — no new routes are 
 
 ### Skill Definition
 
-- **Location** — `skills/ob-migrate/SKILL.md`
+- **Location** — `skills/ob-migrate/SKILL.md` (removed)
 - **Version** — 0.1.0
 - **Handler** — Implements interactive + batch workflows with progress tracking and duplicate detection via `duplicate_of` response field

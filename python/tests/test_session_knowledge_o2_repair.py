@@ -239,20 +239,6 @@ class TestO201AuthenticatedActorOnAllPaths:
             _current_user_id.reset(user)
             _is_api_key_auth.reset(api)
 
-    def test_skill_documents_auth_and_memory_scope(self) -> None:
-        from pathlib import Path
-
-        skill = (
-            Path(__file__).resolve().parents[2]
-            / "skills"
-            / "session-knowledge-capture"
-            / "SKILL.md"
-        ).read_text(encoding="utf-8")
-        lowered = skill.lower()
-        assert "memory" in lowered and "scope" in lowered
-        assert "api key" in lowered or "api-key" in lowered or "bearer" in lowered
-        assert "url token" in lowered or "url-token" in lowered
-
 
 # ─── O2-02 ────────────────────────────────────────────────────────────────────
 

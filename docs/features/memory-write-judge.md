@@ -127,7 +127,7 @@ detect stale judgment from `policy_version`.
 
 ## Eval Suite
 
-The paired eval suite is `agents/memory-write-judge-eval.json`. The test
+The paired eval suite is `python/tests/memory-write-judge-eval.json`. The test
 `python/tests/test_memory_write_judge.py` requires at least 20 cases, coverage
 for `ALLOW`, `BLOCK`, `REVISE`, and `ESCALATE`, and exact agreement with the
 deterministic judge.

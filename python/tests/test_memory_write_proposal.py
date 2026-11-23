@@ -12,10 +12,9 @@ from jsonschema import Draft202012Validator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROPOSAL_DOC = PROJECT_ROOT / "docs" / "standards" / "memory-write-proposal.md"
-EVAL_SUITE = PROJECT_ROOT / "agents" / "memory-write-judge-eval.json"
+EVAL_SUITE = Path(__file__).resolve().parent / "memory-write-judge-eval.json"
 JUDGE_MODULE = PROJECT_ROOT / "python" / "src" / "open_brain" / "memory_write_judge.py"
 PUBLIC_MODULE = PROJECT_ROOT / "python" / "src" / "open_brain" / "memory_write_proposal.py"
-AGENT_DOC = PROJECT_ROOT / "agents" / "memory-write-judge.md"
 
 
 def _valid_proposal(**overrides: object) -> dict:
@@ -797,15 +796,6 @@ class TestJudgeUsesPublicContract:
         assert data["judge"]["issues"]
         assert any(issue["code"] == "vague_source" for issue in data["judge"]["issues"])
         mock_dl.save_memory.assert_not_called()
-
-    def test_agent_contract_documents_locator_grammar_and_issues(self) -> None:
-        text = AGENT_DOC.read_text(encoding="utf-8")
-        assert "source locator" in text.lower() or "Source locator" in text
-        assert "scheme-qualified" in text
-        assert "namespaced" in text
-        assert "path-like" in text
-        assert "issues" in text
-        assert "vague_source" in text
 
 
 # ─── save_memory compatibility probe (AC2) ─────────────────────────────────────

@@ -14,7 +14,6 @@ Thank you for your interest in contributing to open-brain! This document provide
 ### Development Setup
 
 The canonical origin and development git repository is `https://git.cognovis.de/cognovis/open-brain`.
-`https://github.com/sussdorff/open-brain` is a public read-only mirror, not origin.
 
 The development dependency graph includes a package from the Cognovis PyPI index.
 Before the first `uv sync`, authenticate `uv` with a Forgejo token scoped only to

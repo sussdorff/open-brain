@@ -271,6 +271,10 @@ Triggered at the end of a Claude Code session:
 
 ### Periodic Extraction (Every 4 Hours)
 
+> Retired: the `memory-heartbeat` skill that triggered this was dropped
+> (cognovis/library#2034, ADR-0052 there); nothing schedules this extraction now.
+> This section records how it worked.
+
 Triggered automatically during work hours via the `memory-heartbeat` skill:
 - Runs on 4-hour interval (Mon–Fri, 6 AM–5 PM)
 - Processes all projects asynchronously (non-blocking)
@@ -388,10 +392,8 @@ The server exposes additional REST endpoints that the hooks (and other HTTP clie
 ## Deployment Options
 
 The canonical origin and development git repository is
-`https://git.cognovis.de/cognovis/open-brain`.
-`https://github.com/sussdorff/open-brain` is a public read-only mirror, not
-origin. Operators install the published wheel from the Cognovis PyPI index;
-Docker Compose file downloads may still use the public GitHub mirror.
+`https://git.cognovis.de/cognovis/open-brain`. Operators install the
+published wheel from the Cognovis PyPI index.
 
 ### 1. Standalone Docker Compose
 

@@ -1,5 +1,9 @@
 # Periodic Learnings Extraction
 
+> Retired: the `memory-heartbeat` skill that triggered this was dropped
+> (cognovis/library#2034, ADR-0052 there); nothing schedules this extraction now.
+> This section records how it worked.
+
 Automatic extraction of session learnings every 4 hours during work hours, enabling asynchronous knowledge capture without blocking the session-close workflow.
 
 ## Was

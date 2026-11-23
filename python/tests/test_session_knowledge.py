@@ -29,7 +29,6 @@ from open_brain.memory_write_proposal import proposal_preflight_issues
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = PYTHON_ROOT.parent
-SKILL_PATH = REPO_ROOT / "skills" / "session-knowledge-capture" / "SKILL.md"
 TEST_ACTOR = "test-actor"
 TEST_CAPTURE_IDENTITY = (
     "test-actor|session-knowledge-capture|agent-session:codex:sess-ekn9-001|"
@@ -586,54 +585,6 @@ class TestSessionKnowledgeRetrievalRoles:
                 "identity",
                 "constraint",
             }
-
-
-# ─── AC4: skill fixture ──────────────────────────────────────────────────────
-
-
-class TestSessionKnowledgeSkill:
-    def test_skill_file_exists_with_required_shape(self) -> None:
-        assert SKILL_PATH.exists()
-        content = SKILL_PATH.read_text(encoding="utf-8")
-        assert content.startswith("---")
-        assert "name: session-knowledge-capture" in content
-        assert "use when" in content.lower()
-        assert "not for" in content.lower()
-        assert "boundary" in content.lower()
-        assert "model:" not in content.split("---", 2)[1]
-        assert "risk_class: external-side-effect" in content
-        assert "effect_type: network" in content
-        assert "requires_mandate: true" in content
-        body = content.split("---", 2)[2]
-        body_lines = [line for line in body.splitlines() if line.strip()]
-        assert len(body_lines) <= 55
-        lowered = content.lower()
-        assert "what_happened" in lowered
-        assert "session close" in lowered
-        assert "what did you learn" in lowered
-        assert "ccore session-close" in lowered or "ccore session close" in lowered
-
-    def test_skill_strict_validation(self) -> None:
-        import os
-        import shutil
-
-        configured = os.environ.get("SKILL_FORGE_VALIDATE_SKILL")
-        candidates = [
-            Path(configured) if configured else None,
-            Path(shutil.which("validate-skill.py") or ""),
-            Path.home() / ".agents/skills/skill-forge/scripts/validate-skill.py",
-            Path.home() / ".claude/skills/skill-forge/scripts/validate-skill.py",
-        ]
-        validator = next((path for path in candidates if path and path.is_file()), None)
-        if validator is None:
-            pytest.skip("skill-forge validate-skill.py not available on this machine")
-        result = subprocess.run(
-            [sys.executable, str(validator), str(SKILL_PATH), "--strict"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
 
 
 # ─── MCP boundary smoke ──────────────────────────────────────────────────────

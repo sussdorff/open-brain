@@ -104,13 +104,13 @@ Aggregate how many times each person was mentioned (via `mentioned_in` or `atten
 
 ## Usage from Claude Code
 
-Use the `people-query` skill (at `~/.claude/skills/open-brain/people-query/SKILL.md`). Trigger phrases:
+The `people-query` skill was dropped (cognovis/library#2034, ADR-0052 there).
+Call the MCP tools above directly, or the `ob` CLI through the `ob-cli` skill of
+the `cognovis` plugin.
 
-- "what did I discuss with …" / "worüber habe ich mit … gesprochen"
-- "stale contacts" / "wen habe ich lange nicht gesehen"
-- "mentions of …" / "who mentioned …"
-
-The skill resolves person names to IDs via `search(type='person')` and formats the response as a markdown table.
+`people_discussed_with` takes a person ID, not a name: resolve the name first
+with `search(type='person')`. The other two tools return person IDs. All three
+return JSON; the caller formats it.
 
 ## Schema Notes
 

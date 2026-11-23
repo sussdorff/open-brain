@@ -80,6 +80,7 @@ system-instruction sections without an audited promotion.
 ## Compatibility
 
 Existing `session_summary` writers remain supported during adapter rollout. See
-`docs/standards/session-summary-writers.md` and the repo-local skill
-`skills/session-knowledge-capture/SKILL.md` for the `ccore session-close`
+`docs/standards/session-summary-writers.md` for the `ccore session-close`
 producer handoff (documented here; that external repository is not modified).
+The former repo-local `session-knowledge-capture` skill was dropped
+(cognovis/library#2034).
