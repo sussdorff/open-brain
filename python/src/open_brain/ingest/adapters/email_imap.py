@@ -244,7 +244,7 @@ class IMAPEmailIngestor:
         password_op_ref: str = "",
         runner: CommandRunner | None = None,
         store_raw_bodies: bool = False,
-        extraction_model: str = "claude-haiku-4-5-20251001",
+        extraction_model: str = "claude-haiku-5-5",
         folder: str = "INBOX",
     ) -> None:
         self._dl = data_layer
@@ -817,6 +817,7 @@ class IMAPEmailIngestor:
                 messages=[LlmMessage(role="user", content=prompt)],
                 model=self._extraction_model,
                 max_tokens=512,
+                disable_reasoning=True,
             )
             cleaned = response.strip()
             fence_match = re.match(r"^```(?:json)?\s*\n(.*?)\n```\s*$", cleaned, re.DOTALL)

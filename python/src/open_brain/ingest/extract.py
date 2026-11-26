@@ -52,6 +52,7 @@ async def extract_from_transcript(text: str) -> dict:
     response = await llm_complete(
         messages=[LlmMessage(role="user", content=prompt)],
         max_tokens=1024,
+        disable_reasoning=True,
     )
     extract_duration_ms = int((time.monotonic() - extract_start) * 1000)
     logger.info(

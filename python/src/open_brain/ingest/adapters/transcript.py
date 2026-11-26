@@ -552,6 +552,7 @@ class TranscriptIngestor:
                 messages=[LlmMessage(role="user", content=prompt)],
                 model=get_config().LLM_MODEL,
                 max_tokens=64,
+                disable_reasoning=True,
             )
             cleaned = response.strip()
             fence_match = re.match(r"^```(?:json)?\s*\n(.*?)\n```\s*$", cleaned, re.DOTALL)

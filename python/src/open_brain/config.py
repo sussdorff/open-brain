@@ -59,7 +59,7 @@ class Config(BaseSettings):
     # op reference for IMAP password, e.g. "op://Private/email/app-password"
     IMAP_PASSWORD_OP: str = ""
     EMAIL_STORE_RAW_BODIES: bool = False
-    EMAIL_EXTRACTION_MODEL: str = "claude-haiku-4-5-20251001"
+    EMAIL_EXTRACTION_MODEL: str = "claude-haiku-5-5"
 
     # Logging configuration
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -84,7 +84,7 @@ class Config(BaseSettings):
     # stronger model for full-conversation extraction while keeping cheap
     # models for the high-volume small calls.
     LLM_PROVIDER: Literal["anthropic", "openrouter"] = "anthropic"
-    LLM_MODEL: str = "claude-haiku-4-5-20251001"
+    LLM_MODEL: str = "claude-haiku-5-5"
     LLM_MODEL_CAPTURE: str | None = None
     ANTHROPIC_API_KEY: str | None = None
     OPENROUTER_API_KEY: str | None = None
