@@ -64,7 +64,7 @@ def _candidate(
 @pytest.mark.asyncio
 async def test_fetch_session_summaries_is_bounded_filtered_and_read_only() -> None:
     conn = AsyncMock()
-    conn.fetch.return_value = [_summary()]
+    conn.fetch.return_value = [{**_summary(), "model_id": None, "harness": None}]
     transaction = MagicMock()
     transaction.__aenter__ = AsyncMock(return_value=None)
     transaction.__aexit__ = AsyncMock(return_value=None)

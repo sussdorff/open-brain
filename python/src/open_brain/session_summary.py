@@ -126,6 +126,7 @@ async def summarize_transcript_turns(
     source: str | None,
     reason: str | None = None,
     bypass_dedup: bool = False,
+    execution_context: dict[str, str] | None = None,
 ) -> int | None:
     """Summarize a session transcript and save it as a session_summary memory.
 
@@ -143,6 +144,9 @@ async def summarize_transcript_turns(
         bypass_dedup: When True, skip the dedup check — the caller (e.g.
                       regenerate_summaries) handles deletion atomically via
                       upsert_mode='replace' in save_memory.
+        execution_context: Caller-reported ``{model_id, harness}`` stored as
+                      ``metadata.execution_context`` when given; it never
+                      enters ``provenance``.
 
     Returns:
         memory_id (int) on success, or None if skipped (dedup/empty turns).
@@ -204,6 +208,8 @@ Respond with ONLY valid JSON, no markdown fences."""
         "reason": reason,
         "turn_count": turn_count,
     }
+    if execution_context:
+        metadata["execution_context"] = execution_context
 
     dl = get_dl()
     result = await dl.save_memory(

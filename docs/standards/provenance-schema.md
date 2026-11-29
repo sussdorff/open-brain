@@ -31,6 +31,46 @@ Origin answers lineage and attribution. It does not grant instruction-grade
 authority. See `docs/standards/session-summary-writers.md` for writer catalog
 rules and the existing `origin_provenance_report` coverage cohorts.
 
+## Execution context (operational, caller-reported)
+
+Stored at `metadata.execution_context`, a sibling of `metadata.provenance`:
+
+```json
+{
+  "model_id": "claude-opus-5-5",
+  "harness": "claude-code"
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `model_id` | Model the caller reports as having run the session. |
+| `harness` | Agent harness the caller reports, e.g. `claude-code` or `codex`. |
+
+Both keys are optional: a writer omits a key it does not know and omits the
+object when it knows neither. Values are non-blank strings. Writers:
+
+- `ob save --model <id> --harness <name>`;
+- `/api/session-end`, from the top-level `model_id` and `harness` body fields.
+  `hooks/scripts/session_end_summary.py` fills them from the hook payload, then
+  `OPEN_BRAIN_MODEL_ID` / `OPEN_BRAIN_HARNESS`, then (model only) the last
+  assistant entry of the transcript; the harness defaults to `claude-code`, the
+  only harness that registers that hook.
+
+The execution context is non-authoritative and orthogonal to every authority
+input:
+
+- it is not part of `metadata.provenance.origin` and never changes `producer` or
+  `source_ref`;
+- `compute_origin_attestation_digest` does not read it; the digest binds only
+  the memory id, origin `producer`, origin `source_ref` and `ingestion_route`;
+- it sets or raises no epistemic label, `expected_use` or promotion authority.
+
+The Capture Router bypass for `type="session_summary"` keeps it unchanged.
+Transcript regeneration (`regenerate_summaries`) keeps the context of the rows
+it replaces. Historical rows are not backfilled. `ob learnings analyze` reads it for its
+per-cluster distribution (`docs/features/session-learning-analysis.md`).
+
 ## Epistemic provenance (versioned)
 
 Schema version: `epistemic-provenance.v1`

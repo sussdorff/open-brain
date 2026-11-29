@@ -19,6 +19,7 @@ from cognovis_cli_provenance import add_version_argument
 from open_brain.cli.client import MCPError, _get_server_url, call_tool
 from open_brain.cli.oauth import OAuthError, login, logout, oauth_status
 from open_brain.data_layer.postgres import PostgresDataLayer, suppress_migrations
+from open_brain.execution_context import build_execution_context
 from open_brain.portable_backup import export_bundle, restore_bundle, verify_round_trip
 from open_brain.runtime import run_server
 
@@ -394,6 +395,28 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
         if evidence:
             lines.append(f"  Evidence: {'; '.join(str(value) for value in evidence)}")
 
+    def append_execution_context(cluster: dict[str, Any]) -> None:
+        context = cluster.get("execution_context") or {}
+        if not context:
+            return
+
+        def printable(value: object) -> str:
+            # Caller-reported labels: escape control characters for the terminal.
+            return "".join(
+                char if char.isprintable() else repr(char)[1:-1] for char in str(value)
+            )
+
+        def counts(key: str) -> str:
+            return ", ".join(
+                f"{printable(name)}={count}"
+                for name, count in (context.get(key) or {}).items()
+            )
+
+        lines.append(
+            "  Session execution context: "
+            f"models {counts('by_model') or '-'}; harnesses {counts('by_harness') or '-'}"
+        )
+
     counts = data.get("counts") or {}
     queues = data.get("queues") or {}
     lines = [
@@ -426,6 +449,7 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
             lines.append(f"- {cluster.get('canonical_learning', '')}")
             lines.append(f"  Sources: {source_ids or '-'}")
             lines.append(f"  Review key: {cluster.get('review_key', '-')}")
+            append_execution_context(cluster)
             existing_matches = cluster.get("existing_learning_matches") or []
             for match in existing_matches:
                 lines.append(
@@ -461,6 +485,7 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
             review = cluster.get("review") or {}
             lines.append(f"- {cluster.get('canonical_learning', '')}")
             lines.append(f"  Review key: {cluster.get('review_key', '-')}")
+            append_execution_context(cluster)
             lines.append(f"  Decision: {review.get('decision', '-')}")
             lines.append(f"  Reason: {review.get('reason', '-')}")
             lines.append(f"  Reviewed by: {review.get('reviewed_by', '-')}")
@@ -480,6 +505,7 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
                 str(memory_id) for memory_id in cluster.get("source_memory_ids", [])
             )
             lines.append(f"  Sources: {source_ids or '-'}")
+            append_execution_context(cluster)
             append_review_details(cluster)
 
     routed_sections = (
@@ -659,6 +685,14 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _non_blank(value: str) -> str:
+    """Parse a CLI string that must not be empty or whitespace-only."""
+    stripped = value.strip()
+    if not stripped:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return stripped
+
+
 def _search_limit(args: argparse.Namespace) -> int:
     """Return the explicit --limit or the CLI default for search commands."""
     return args.limit if args.limit is not None else DEFAULT_SEARCH_LIMIT
@@ -728,6 +762,9 @@ async def _cmd_save(args: argparse.Namespace) -> Any:
         kwargs["type"] = args.type
     if args.title:
         kwargs["title"] = args.title
+    execution_context = build_execution_context(args.model, args.harness)
+    if execution_context:
+        kwargs["metadata"] = {"execution_context": execution_context}
     return await call_tool("save_memory", kwargs)
 
 
@@ -1728,6 +1765,17 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         dest="source_ref",
         help="Stable namespaced origin, e.g. agent-session:codex:<session-id>",
+    )
+    p_save.add_argument(
+        "--model",
+        type=_non_blank,
+        help="Model ID that ran the session (metadata.execution_context.model_id)",
+    )
+    p_save.add_argument(
+        "--harness",
+        type=_non_blank,
+        help="Harness that ran the session, e.g. claude-code or codex "
+        "(metadata.execution_context.harness)",
     )
 
     # get

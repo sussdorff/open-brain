@@ -13,6 +13,7 @@ from typing import Any
 
 from open_brain.data_layer.interface import DataLayer, DeleteParams, SearchParams
 from open_brain.data_layer.postgres import get_pool
+from open_brain.execution_context import build_execution_context
 from open_brain.session_summary import summarize_transcript_turns
 
 logger = logging.getLogger(__name__)
@@ -261,6 +262,18 @@ async def regenerate_summaries(
                 )
             mem_project = resolved or "unknown"
 
+        # Carry the caller-reported execution context of the replaced rows
+        # forward; rows without one stay without one (no backfill).
+        execution_context = None
+        for mem in mems:
+            raw = (mem.metadata or {}).get("execution_context")
+            if isinstance(raw, dict):
+                execution_context = build_execution_context(
+                    raw.get("model_id"), raw.get("harness")
+                )
+                if execution_context:
+                    break
+
         try:
             new_id = await summarize_transcript_turns(
                 project=mem_project,
@@ -268,6 +281,7 @@ async def regenerate_summaries(
                 turns=turns,
                 source="transcript-backfill",
                 bypass_dedup=True,
+                execution_context=execution_context,
             )
             if new_id is not None:
                 regenerated_count += 1

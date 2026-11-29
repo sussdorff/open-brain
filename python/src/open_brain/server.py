@@ -2734,7 +2734,10 @@ async def api_session_end(request: Request) -> JSONResponse:
         reason (str, optional): SessionEnd reason (e.g. 'stop', 'clear')
         cwd (str, optional): working directory for project auto-detection
         transcript_path (str, optional): source transcript path (informational)
+        model_id (str, optional): model that ran the session
+        harness (str, optional): harness that ran the session (e.g. 'claude-code')
 
+    model_id/harness land in metadata.execution_context, never in provenance.
     Returns 202 immediately (fire-and-forget); empty or non-list turns → 202 no-op.
     Auth: X-API-Key header (handled by BearerAuthMiddleware).
     """
@@ -2751,6 +2754,7 @@ async def api_session_end(request: Request) -> JSONResponse:
 async def _process_session_end(body: dict) -> None:
     """Background task: summarize transcript turns and save session summary."""
     try:
+        from open_brain.execution_context import build_execution_context
         from open_brain.session_summary import summarize_transcript_turns
 
         session_id = body.get("session_id", "")
@@ -2768,6 +2772,9 @@ async def _process_session_end(body: dict) -> None:
             turns=turns,
             source="session-end-hook",
             reason=reason,
+            execution_context=build_execution_context(
+                body.get("model_id"), body.get("harness")
+            ),
         )
     except Exception:
         logger.exception("Failed to process session-end")

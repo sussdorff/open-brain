@@ -308,6 +308,9 @@ class SessionSummary:
     source: str | None
     session_ref: str | None
     created_at: str
+    # Caller-reported metadata.execution_context; kept out of the LLM prompt.
+    model_id: str | None = None
+    harness: str | None = None
 
     def prompt_payload(self) -> dict[str, Any]:
         """Return a bounded, structured representation for the LLM prompt."""
@@ -515,7 +518,9 @@ async def fetch_session_summaries(
                i.name AS project,
                m.metadata->>'source' AS source,
                m.session_ref,
-               m.created_at
+               m.created_at,
+               m.metadata->'execution_context'->>'model_id' AS model_id,
+               m.metadata->'execution_context'->>'harness' AS harness
           FROM memories m
           LEFT JOIN memory_indexes i ON i.id = m.index_id
          WHERE {' AND '.join(conditions)}
@@ -543,6 +548,8 @@ async def fetch_session_summaries(
                 source=_optional_text(row["source"]),
                 session_ref=_optional_text(row["session_ref"]),
                 created_at=str(created_at),
+                model_id=_optional_text(row["model_id"]),
+                harness=_optional_text(row["harness"]),
             )
         )
     return summaries
@@ -2065,6 +2072,23 @@ def _canonical_learnings_equivalent(stored: str, current: str) -> bool:
     )
 
 
+def _execution_context_distribution(
+    source_memory_ids: list[int],
+    summaries_by_id: dict[int, SessionSummary],
+) -> dict[str, dict[str, int]]:
+    """Count session models and harnesses behind one cluster; missing is 'unknown'."""
+    by_model: Counter[str] = Counter()
+    by_harness: Counter[str] = Counter()
+    for memory_id in source_memory_ids:
+        summary = summaries_by_id.get(memory_id)
+        by_model[(summary.model_id if summary else None) or "unknown"] += 1
+        by_harness[(summary.harness if summary else None) or "unknown"] += 1
+    return {
+        "by_model": dict(sorted(by_model.items())),
+        "by_harness": dict(sorted(by_harness.items())),
+    }
+
+
 def build_analysis_report(
     summaries: list[SessionSummary],
     candidates: list[LearningCandidate],
@@ -2075,6 +2099,7 @@ def build_analysis_report(
     """Partition analysis results into explicit operator review queues."""
     reviews = reviews or {}
     existing_learning_matches = existing_learning_matches or {}
+    summaries_by_id = {summary.id: summary for summary in summaries}
     reviewable_key_counts = Counter(
         cluster.review_key for cluster in clusters if cluster.review_eligible
     )
@@ -2097,6 +2122,9 @@ def build_analysis_report(
         payload["existing_learning_matches"] = existing_learning_matches.get(
             cluster.review_key, []
         )
+        payload["execution_context"] = _execution_context_distribution(
+            cluster.source_memory_ids, summaries_by_id
+        )
         queues["held_learning_clusters"].append(payload)
 
     for cluster in clusters:
@@ -2105,6 +2133,9 @@ def build_analysis_report(
         payload = cluster.to_dict()
         payload["existing_learning_matches"] = existing_learning_matches.get(
             cluster.review_key, []
+        )
+        payload["execution_context"] = _execution_context_distribution(
+            cluster.source_memory_ids, summaries_by_id
         )
         identity_conflict = reviewable_key_counts[cluster.review_key] > 1
         payload["review_identity_conflict"] = identity_conflict

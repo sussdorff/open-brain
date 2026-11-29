@@ -210,7 +210,37 @@ ob --json learnings analyze
 
 The command uses the configured Open Brain LLM provider. Session summaries are
 treated as untrusted evidence in both extraction and clustering prompts. An
-optional `--model` value overrides the configured model for one manual run.
+optional `--model` value overrides the configured model for one manual run; it
+names the analysis LLM only and is unrelated to the session execution context
+below.
+
+## Session Execution Context
+
+Every learning cluster (reviewable, reviewed and held) carries an
+`execution_context` object counting the session summaries behind it by the
+model and harness that ran each session:
+
+```json
+"execution_context": {
+  "by_model": {"claude-opus-5-5": 2, "unknown": 1},
+  "by_harness": {"claude-code": 1, "unknown": 2}
+}
+```
+
+The counts come from each source summary's `metadata.execution_context`, an
+optional object `{"model_id": "<id>", "harness": "<name>"}` whose keys a writer
+omits when it does not know them (`docs/standards/provenance-schema.md`). It is
+caller-reported, operational metadata: it is not part of
+`metadata.provenance.origin`, `compute_origin_attestation_digest` does not read
+it, and it grants no epistemic label or promotion authority. A summary without
+the key, such as
+every summary written before it existed, counts as `"unknown"`. The terminal
+output shows the same counts as `Session execution context: models ...;
+harnesses ...`. A learning seen under one model only may be a model-specific
+workaround rather than a cross-model invariant. The distribution is
+caller-reported and advisory: it gates neither clustering nor review
+eligibility. The values come from the same read-only summary query and never
+enter the extraction or clustering prompts.
 
 Operators with a local `DATABASE_URL` can explicitly bypass MCP transport:
 
