@@ -123,15 +123,13 @@ class TestCaptureInboxSearch:
         assert metadata_arg["capture_status"] == "inbox"
 
     @pytest.mark.asyncio
-    async def test_search_capture_status_uses_exact_match_independent_of_lifecycle_status(
+    async def test_search_capture_status_still_excludes_archived_rows(
         self,
         dl: PostgresDataLayer,
     ) -> None:
         conn = AsyncMock()
-        conn.fetch.return_value = [
-            _make_row({"metadata": {"capture_status": "inbox", "status": "archived"}})
-        ]
-        conn.fetchrow.return_value = _count_row(1)
+        conn.fetch.return_value = []
+        conn.fetchrow.return_value = _count_row(0)
         pool = _make_pool(conn)
 
         with (
@@ -139,14 +137,11 @@ class TestCaptureInboxSearch:
             patch("open_brain.data_layer.postgres.asyncio") as mock_asyncio,
         ):
             mock_asyncio.create_task = MagicMock()
-            result = await dl.search(SearchParams(capture_status="inbox"))
+            await dl.search(SearchParams(capture_status="inbox"))
 
-        assert result.total == 1
-        assert result.results[0].metadata["status"] == "archived"
         fetch_sql = conn.fetch.call_args[0][0]
         assert "m.metadata->>'capture_status' =" in fetch_sql
-        assert "metadata @>" not in fetch_sql
-        assert "metadata->>'status'" not in fetch_sql
+        assert "m.metadata->>'status' <> 'archived'" in fetch_sql
 
     @pytest.mark.asyncio
     async def test_search_query_capture_status_prefiltered_inside_hybrid_search(
@@ -230,7 +225,7 @@ class TestCaptureInboxSearch:
 @pytest.mark.integration
 class TestCaptureInboxSearchRoundTrip:
     @pytest.mark.asyncio
-    async def test_inbox_query_returns_archived_lifecycle_capture_from_real_db(self) -> None:
+    async def test_inbox_query_hides_archived_lifecycle_capture_from_real_db(self) -> None:
         import os
 
         from open_brain.ingest.runs import ingest_run
@@ -245,6 +240,13 @@ class TestCaptureInboxSearchRoundTrip:
             with ingest_run() as current_run_id:
                 run_id = current_run_id
                 inbox = await dl.save_memory(
+                    SaveMemoryParams(
+                        text=f"capture inbox active round trip {run_id}",
+                        capture_status="inbox",
+                        provenance={"producer": "test-suite", "source_ref": "test-suite:test_capture_inbox"},
+                    )
+                )
+                archived_inbox = await dl.save_memory(
                     SaveMemoryParams(
                         text=f"capture inbox archived round trip {run_id}",
                         metadata={"status": "archived"},
@@ -271,11 +273,8 @@ class TestCaptureInboxSearchRoundTrip:
 
             result_ids = {memory.id for memory in result.results}
             assert inbox.id in result_ids
+            assert archived_inbox.id not in result_ids
             assert processed.id not in result_ids
-
-            inbox_memory = next(memory for memory in result.results if memory.id == inbox.id)
-            assert inbox_memory.metadata["capture_status"] == "inbox"
-            assert inbox_memory.metadata["status"] == "archived"
             assert all(
                 memory.metadata.get("capture_status") == "inbox"
                 for memory in result.results

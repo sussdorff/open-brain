@@ -36,15 +36,14 @@ A shared SQL predicate is applied before any automated mutation:
 NOT (metadata->>'canonical_entity' = 'true')
 ```
 
-All five automated maintenance paths check this predicate:
+The remaining automated maintenance paths check this predicate:
 
 | Process | Behavior |
 |---------|----------|
 | `decay_memories` | Skips canonical entities in both decay and count; reports them in `protected_canonical_entities` |
-| `compact_memories` | Excludes canonical entities from similarity cluster deletion |
-| `refine_memories` | Skips merge, demote, and delete actions on canonical entities |
-| `triage_memories` | Excludes canonical entities from archive and merge triage actions |
-| `materialize_memories` / `run_lifecycle_pipeline` | Skips archive actions for canonical entities |
+| `materialize_memories` | Skips archive actions for canonical entities |
+
+`compact_memories`, `refine_memories`, `triage_memories` and `run_lifecycle_pipeline` were removed in cognovis/open-brain#37.
 
 ### Read Tool Identity Object
 
@@ -143,9 +142,8 @@ update_memory(
 
 Processes that encounter canonical entities report them:
 
-- `decay_memories` / `run_lifecycle_pipeline` — `protected_canonical_entities` count in result
-- `compact_memories` — skipped entities logged in summary
-- `refine_memories` / `triage_memories` / `materialize_memories` — skipped items included in action report
+- `decay_memories` — `protected_canonical_entities` count in result
+- `materialize_memories` — skipped items included in action report
 
 ## Constraints
 

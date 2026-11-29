@@ -183,7 +183,7 @@ in `python/tests/test_verify_second_brain_cutover.py` as the executed evidence f
 
 | Gate | What it checks |
 |---|---|
-| `open_brain_capabilities` | Seven prerequisite features are live: canonical entities, vocabulary, capture inbox, daily/weekly review, Paperless resolution, vault import, portable backup. |
+| `open_brain_capabilities` | Six prerequisite features are live: canonical entities, vocabulary, capture inbox, Paperless resolution, vault import, portable backup. |
 | `paperless_references` | Every `--paperless-probe-id` resolves successfully against the live Paperless-ngx instance. |
 | `migration_reconciliation` | Dry-run of the vault importer reports zero importable notes, zero unresolved wikilinks, zero unresolved attachments, and zero skipped notes. |
 | `backup_round_trip` | Export → restore → verify round-trip over a temporary directory passes with a non-empty closure. |

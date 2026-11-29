@@ -34,7 +34,7 @@ def _capture_payloads(run_id: str) -> list[dict[str, Any]]:
     return [
         {
             "text": f"Idea capture for agent workflows {run_id}",
-            "type": "observation",
+            "type": "idea",
             "title": "Idea capture",
             "metadata": {
                 "capture_template": "observation",
@@ -123,7 +123,7 @@ async def test_agent_can_capture_supported_knowledge_items(
             project = f"open-brain-5qo-agent-{run_id}"
             with (
                 patch("open_brain.server.get_dl", return_value=dl),
-                patch.object(PostgresDataLayer, "_embed_and_link", new_callable=AsyncMock),
+                patch.object(PostgresDataLayer, "_embed_in_background", new_callable=AsyncMock),
             ):
                 saved_ids: list[int] = []
                 for payload in _capture_payloads(run_id):
@@ -142,7 +142,7 @@ async def test_agent_can_capture_supported_knowledge_items(
         inbox_by_id = {entry["id"]: entry for entry in inbox["results"]}
         assert set(saved_ids) == set(inbox_by_id)
         assert {entry["type"] for entry in inbox_by_id.values()} == {
-            "observation",
+            "idea",
             "journal",
             "resource",
             "concept",
@@ -177,7 +177,7 @@ async def test_agent_can_review_and_process_outstanding_inbox_captures(
             project = f"open-brain-5qo-inbox-{run_id}"
             with (
                 patch("open_brain.server.get_dl", return_value=dl),
-                patch.object(PostgresDataLayer, "_embed_and_link", new_callable=AsyncMock),
+                patch.object(PostgresDataLayer, "_embed_in_background", new_callable=AsyncMock),
             ):
                 saved_ids: list[int] = []
                 for payload in _capture_payloads(run_id):

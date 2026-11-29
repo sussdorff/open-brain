@@ -35,24 +35,19 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from open_brain.auth.provider import get_provider
 from open_brain.auth.tokens import verify_token
-from open_brain.config import get_config
+from open_brain.config import api_key_actors, get_config
 from open_brain.data_layer.interface import (
     ApprovedCanonicalEntityUpdateParams,
     CaptureTransitionParams,
-    CompactParams,
-    DecayParams,
     DeleteParams,
-    LIFECYCLE_POLICY_VERSION,
     LifecycleActionQueryParams,
     LifecycleActionStateParams,
     MaterializeParams,
     Memory,
     OriginProvenanceValidationError,
-    RefineParams,
     SaveMemoryParams,
     SearchParams,
     TimelineParams,
-    TriageParams,
     UpdateMemoryParams,
     VALID_LINK_TYPES,
     canonical_entity_identity,
@@ -70,7 +65,7 @@ from open_brain.capture_router import (
     normalize_memory_type,
 )
 from open_brain.data_layer.personal_knowledge_vocabulary import (
-    CANONICAL_PERSONAL_KNOWLEDGE_TYPES,
+    WRITABLE_MEMORY_TYPES,
 )
 from open_brain.ingest import metrics as ingest_metrics
 from open_brain.data_layer.llm import LlmMessage, llm_complete
@@ -90,13 +85,6 @@ from open_brain.session_learning_reviews import (
 )
 from open_brain.utils import parse_llm_json
 from open_brain.data_layer.postgres import PostgresDataLayer, close_pool, get_pool
-from open_brain.digest import generate_daily_review, generate_weekly_briefing
-from open_brain.evolution import (
-    analyze_engagement,
-    generate_suggestion,
-    log_evolution_approval as _log_evolution_approval,
-    query_evolution_history,
-)
 from open_brain.memory_write_judge import (
     judge_memory_write_proposal,
     memory_metadata_from_judged_proposal,
@@ -326,11 +314,6 @@ _EVOLUTION_TOOLS: frozenset[str] = frozenset({
     "analyze_session_learnings",
     "get_session_learning_analysis_run",
     "review_session_learning",
-    "weekly_briefing",
-    "analyze_briefing_engagement",
-    "generate_evolution_suggestion",
-    "log_evolution_approval",
-    "query_evolution_history_tool",
 })
 
 # Admin tools require the `admin` OAuth scope (never granted to API keys / URL tokens)
@@ -681,12 +664,25 @@ async def resolve_paperless_reference(document_id: int) -> str:
     return json.dumps(asdict(result), default=str)
 
 
+def _unwritable_type_error(memory_type: str | None) -> str | None:
+    """Reject a caller-named type outside the write taxonomy (cognovis/open-brain#37)."""
+    if memory_type is None or memory_type in WRITABLE_MEMORY_TYPES:
+        return None
+    return json.dumps({
+        "error": "invalid_memory_type",
+        "message": (
+            f"type {memory_type!r} is not writable; use one of "
+            f"{sorted(WRITABLE_MEMORY_TYPES)} or omit type"
+        ),
+    })
+
+
 @mcp.tool(
     description="Save a new observation to memory (auto-embeds via Voyage). "
     "project is REQUIRED — use git repo name, folder name, or Claude Desktop project name. If ambiguous, ask the user. "
-    "type: check existing types via stats() before inventing new ones. Prefer existing vocabulary "
-    "(discovery, change, feature, decision, bugfix, refactor, session_summary). New types are allowed when none fit. "
-    f"Canonical personal-knowledge types: {', '.join(CANONICAL_PERSONAL_KNOWLEDGE_TYPES)}. "
+    f"type: optional; one of {', '.join(sorted(WRITABLE_MEMORY_TYPES))}, or an alias "
+    "(note, diary, reference, idea, email, letter, prompt_template). Any other type is rejected; "
+    "omit type to let the classifier choose. "
     "text: PRIMARY content — put the main substance here. Required. Gets embedded and full-text searched. "
     "Do NOT leave text minimal while putting all substance in narrative. "
     "title: short headline (1 line). subtitle: secondary label, tags, or category hint. "
@@ -699,7 +695,6 @@ async def resolve_paperless_reference(document_id: int) -> str:
     "person: {name: str, org: str, role: str, relationship: str, last_contact: ISO datetime}. "
     "meeting: {attendees: [str], topic: str, key_points: [str], action_items: [str], date: ISO datetime}. "
     "decision: {what: str, context: str, owner: str, alternatives: [str], rationale: str}. "
-    "household: {category: str, item: str, location: str, details: str, warranty_expiry: ISO datetime}. "
     "project: {name: str, status: str, owner: str, goals: [str], next_actions: [str], repository: str, due_date: ISO datetime}. "
     "resource: {title: str, url: str, source_type: str, author: str, summary: str, published_at: ISO datetime}. "
     "concept: {name: str, domain: str, summary: str, related_concepts: [str]}. "
@@ -712,7 +707,8 @@ async def resolve_paperless_reference(document_id: int) -> str:
     "provenance: required origin object {producer, source_ref}; source_ref must be namespaced. "
     "Params: text (required), type, project, title, subtitle, narrative, session_ref, is_test, metadata, provenance, importance, dedup_mode, proposal, retrieval_contract. "
     "importance: optional retention class (critical|high|medium|low, default medium). "
-    "dedup_mode: 'skip' (default) or 'merge' — if 'merge', returns existing id when vector similarity >= DEDUP_THRESHOLD instead of inserting. "
+    "dedup_mode: deprecated and ignored; an exact repeat (case and whitespace folded, same source and revision) "
+    "returns the existing id, and similar but different text is always stored. "
     "proposal: optional seven-field memory-write proposal; when supplied, the Memory-Write Judge must ALLOW it before persistence. "
     "retrieval_contract: optional retrieval-contract.v1 object; when supplied, write-back permissions are enforced before persistence. Omitted preserves current write behavior."
 )
@@ -744,6 +740,12 @@ async def save_memory(
 
     if dedup_mode not in ("skip", "merge"):
         return json.dumps({"error": "invalid_dedup_mode", "message": f"dedup_mode must be 'skip' or 'merge', got: {dedup_mode!r}"})
+
+    # Aliases count as their canonical type; a pre-structured capture keeps the
+    # caller's spelling in the row.
+    type_error = _unwritable_type_error(normalize_memory_type(type))
+    if type_error is not None:
+        return type_error
 
     try:
         contract_arg = _normalize_retrieval_contract_arg(retrieval_contract)
@@ -832,7 +834,6 @@ async def save_memory(
         provenance=canonical_provenance,
         user_id=user_id,
         importance=importance,
-        dedup_mode=dedup_mode,  # type: ignore[arg-type]
         # Internal signal only — never derived from caller-authored metadata.
         instruction_authorized=allow_instruction,
     )
@@ -1019,6 +1020,9 @@ async def update_memory(
     metadata: dict | None = None,
 ) -> str:
     """Update an existing memory entry."""
+    type_error = _unwritable_type_error(normalize_memory_type(type))
+    if type_error is not None:
+        return type_error
     dl = get_dl()
     try:
         result = await dl.update_memory(
@@ -1693,59 +1697,6 @@ async def review_session_learning(
 
 
 @mcp.tool(
-    description="Consolidate, deduplicate, and refine memories. "
-    "Uses configured LLM for intelligent analysis. Params: scope, limit, dry_run"
-)
-@logged_tool
-async def refine_memories(
-    scope: str | None = None,
-    limit: int | None = None,
-    dry_run: bool = False,
-) -> str:
-    """LLM-powered memory refinement."""
-    dl = get_dl()
-    result = await dl.refine_memories(
-        RefineParams(scope=scope, limit=limit, dry_run=dry_run)
-    )
-    return json.dumps(
-        {
-            "analyzed": result.analyzed,
-            "summary": result.summary,
-            "protected_canonical_entities": result.protected_canonical_entities,
-            "actions": [vars(a) for a in result.actions],
-        }
-    )
-
-
-@mcp.tool(
-    description="Classify memories into lifecycle actions: keep | merge | promote | scaffold | archive. "
-    "Uses LLM with type-aware logic: learning→promote, session_summary→archive, observation→keep/merge. "
-    "dry_run=true previews the full eligible scope without writes, including memories already proposed "
-    "under the active policy; dry_run=false stages each not-yet-proposed memory once. "
-    "Params: scope (recent|project:<name>|type:<name>|low-priority|session_ref:<prefix>), limit, dry_run"
-)
-@logged_tool
-async def triage_memories(
-    scope: str | None = None,
-    limit: int | None = None,
-    dry_run: bool = False,
-) -> str:
-    """LLM-powered memory triage."""
-    dl = get_dl()
-    result = await dl.triage_memories(
-        TriageParams(scope=scope, limit=limit, dry_run=dry_run)
-    )
-    return json.dumps(
-        {
-            "analyzed": result.analyzed,
-            "summary": result.summary,
-            "policy_version": LIFECYCLE_POLICY_VERSION,
-            "actions": [vars(a) for a in result.actions],
-        }
-    )
-
-
-@mcp.tool(
     description="List persisted lifecycle proposals for human review or recovery. "
     "Defaults to staged actions across policy versions; pass state=null to include all states, "
     "or policy_version to restrict the result. This tool is read-only. "
@@ -1805,7 +1756,7 @@ async def set_lifecycle_action_state(
     "through the memory-promotion.v1 ledger (promote_memory_authority). "
     "scaffold→creates nothing; the caller creates a hosted issue with `ccore tracker create`. "
     "archive→sets memory priority to 0.1. "
-    "merge→delegates to refine_memories. "
+    "merge→not executed (refine_memories is retired). "
     "keep→no-op. "
     "Params: triage_actions (list of {action, memory_id, reason, memory_type, memory_title}), dry_run"
 )
@@ -1838,89 +1789,6 @@ async def materialize_memories(
             "processed": result.processed,
             "summary": result.summary,
             "results": [vars(r) for r in result.results],
-        }
-    )
-
-
-@mcp.tool(
-    description="Run the safe memory lifecycle pipeline: decay → triage → stage for review. "
-    "Never materializes, archives, writes files, or creates work items. Repeated runs stage each memory "
-    "at most once for the active policy version. A dry run previews but does not populate the queue. "
-    "Returns decay and staging summaries. "
-    "Params: scope, dry_run"
-)
-@logged_tool
-async def run_lifecycle_pipeline(
-    scope: str | None = None,
-    dry_run: bool = False,
-) -> str:
-    """Decay priorities and stage proposals without materialization side effects."""
-    dl = get_dl()
-
-    decay_result = await dl.decay_memories(DecayParams(dry_run=dry_run))
-    triage_result = await dl.triage_memories(
-        TriageParams(scope=scope, dry_run=dry_run)
-    )
-
-    action_counts: dict[str, int] = {}
-    for a in triage_result.actions:
-        action_counts[a.action] = action_counts.get(a.action, 0) + 1
-
-    proposed_count = len(triage_result.actions)
-    newly_staged_count = 0 if dry_run else proposed_count
-    return json.dumps(
-        {
-            "decay_summary": decay_result.summary,
-            "decay_protected_canonical_entities": decay_result.protected_canonical_entities,
-            "triage_summary": triage_result.summary,
-            "analyzed_count": triage_result.analyzed,
-            "triage_action_counts": action_counts,
-            "policy_version": LIFECYCLE_POLICY_VERSION,
-            "proposed_count": proposed_count,
-            "newly_staged_count": newly_staged_count,
-            "staged_actions": [vars(action) for action in triage_result.actions],
-            "materialization_summary": "Disabled: actions staged for review",
-            "actions_taken": [],
-            "dry_run": dry_run,
-        }
-    )
-
-
-@mcp.tool(
-    description="Cluster and hard-delete near-duplicate memories using pgvector cosine similarity. "
-    "Default threshold=0.87 (empirically calibrated). dry_run=True by default. "
-    "Strategies: keep_highest_access (default), keep_latest, keep_most_comprehensive. "
-    "Params: scope (project:X, type:Y, or None=all), threshold, strategy, dry_run"
-)
-@logged_tool
-async def compact_memories(
-    scope: str | None = None,
-    threshold: float = 0.87,
-    strategy: str = "keep_highest_access",
-    dry_run: bool = True,
-) -> str:
-    """Cluster near-duplicate memories and optionally hard-delete them."""
-    dl = get_dl()
-    result = await dl.compact_memories(
-        CompactParams(scope=scope, threshold=threshold, strategy=strategy, dry_run=dry_run)
-    )
-    return json.dumps(
-        {
-            "clusters_found": result.clusters_found,
-            "memories_deleted": result.memories_deleted,
-            "memories_kept": result.memories_kept,
-            "deleted_ids": result.deleted_ids,
-            "protected_canonical_entities": result.protected_canonical_entities,
-            "strategy_used": result.strategy_used,
-            "plan": [
-                {
-                    "cluster_id": p.cluster_id,
-                    "members": p.members,
-                    "canonical_id": p.canonical_id,
-                    "to_delete": p.to_delete,
-                }
-                for p in result.plan
-            ],
         }
     )
 
@@ -2063,10 +1931,10 @@ _PUBLIC_PATHS = {
 class BearerAuthMiddleware(BaseHTTPMiddleware):
     """Validate Bearer tokens on MCP endpoints (everything not in _PUBLIC_PATHS)."""
 
-    def _get_api_keys(self) -> frozenset[str]:
-        """Return valid API keys from current config (config is cached by get_config())."""
+    def _get_api_keys(self) -> dict[str, str]:
+        """Return valid API keys and their actors (config is cached by get_config())."""
         config = get_config()
-        return frozenset(k.strip() for k in config.API_KEYS.split(",") if k.strip())
+        return api_key_actors(config.API_KEYS, config.NAMED_API_KEYS)
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path in _PUBLIC_PATHS:
@@ -2075,16 +1943,16 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         # Check API key first (for hooks and CLI clients)
         api_key = request.headers.get("x-api-key", "")
         if api_key:
-            if api_key in self._get_api_keys():
+            actor = self._get_api_keys().get(api_key)
+            if actor is not None:
                 # API keys grant memory + evolution scopes for MCP tool access.
                 # Admin scope is intentionally excluded — admin is reserved for
                 # OAuth sessions. Token management endpoints accept _is_api_key_auth
                 # as an alternative to admin scope.
-                # Stable logical actor for the configured API-key path.
-                # Never derive from raw credential material (including digests).
+                # Logical actor from API_KEYS/NAMED_API_KEYS; never derived from the key.
                 scopes_token = _current_scopes.set(("memory", "evolution"))
                 api_key_token = _is_api_key_auth.set(True)
-                user_token = _current_user_id.set("api-key:configured")
+                user_token = _current_user_id.set(actor)
                 try:
                     return await call_next(request)
                 finally:
@@ -2605,122 +2473,20 @@ async def health() -> JSONResponse:
 # ─── REST API Endpoints (Hook + CLI Clients) ──────────────────────────────────
 #
 # Endpoints (all require X-API-Key or Bearer token auth unless noted):
-#   POST /api/ingest                    — ingest single tool observation (PostToolUse hook)
+#   POST /api/ingest                    — retired; answers 410 (cognovis/open-brain#37)
 #   POST /api/session-end               — generate session summary from transcript turns (SessionEnd hook)
 #   POST /api/session-capture           — extract observations from conversation transcript
 #   POST /api/worktree-session-summary  — generate summary from worktree session turn batch
 #   DELETE /api/memories                — delete memories by IDs or filter
 #   GET /api/context                    — get recent memory context (markdown or JSON)
 
-# Skip list for observation capture — tools with no learning value
-_INGEST_SKIP_TOOLS = {
-    "Read", "Glob", "Grep", "Skill", "ToolSearch", "AskUserQuestion",
-    "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "TaskOutput", "TaskStop",
-    "CronCreate", "CronDelete", "CronList", "SendMessage",
-    "ListMcpResourcesTool", "ReadMcpResourceTool",
-    "EnterPlanMode", "ExitPlanMode", "EnterWorktree",
-    "NotebookEdit",
-}
-
-
 @app.post("/api/ingest")
-async def api_ingest(request: Request) -> JSONResponse:
-    """Ingest tool observation from a Claude Code hook. Returns 202, processes async."""
-    body = await request.json()
-    tool_name = body.get("tool_name", "")
-
-    # Server-side skip list check
-    if tool_name in _INGEST_SKIP_TOOLS:
-        return JSONResponse({"status": "skipped"}, status_code=202)
-
-    asyncio.create_task(_process_ingest(body))
-
-    return JSONResponse({"status": "accepted"}, status_code=202)
-
-
-async def _process_ingest(body: dict) -> None:
-    """Background task: extract observation from tool data and save."""
-    try:
-        tool_name = body.get("tool_name", "")
-        tool_input = body.get("tool_input", "")
-        tool_response = body.get("tool_response", "")
-        project = body.get("project", "unknown")
-        session_id = body.get("session_id", "")
-        cwd = body.get("cwd", "")
-
-        extraction = await _extract_observation(tool_name, tool_input, tool_response, cwd)
-        if not extraction:
-            return
-
-        dl = get_dl()
-        if session_id:
-            source_ref = f"agent-session:claude:{session_id}"
-        else:
-            event_fingerprint = hashlib.sha256(
-                json.dumps(body, sort_keys=True, default=str).encode()
-            ).hexdigest()
-            source_ref = f"hook-event:{event_fingerprint}"
-        await dl.save_memory(
-            SaveMemoryParams(
-                text=extraction["content"],
-                type=extraction.get("type", "observation"),
-                project=project,
-                title=extraction.get("title"),
-                subtitle=extraction.get("subtitle"),
-                narrative=extraction.get("narrative"),
-                session_ref=session_id if session_id else None,
-                provenance={
-                    "producer": "post-tool-use",
-                    "source_ref": source_ref,
-                },
-            )
-        )
-        logger.info("Ingested observation: %s [%s]", extraction.get("title", ""), tool_name)
-    except Exception:
-        logger.exception("Failed to process ingest")
-
-
-async def _extract_observation(
-    tool_name: str, tool_input: str, tool_response: str, cwd: str
-) -> dict | None:
-    """Use LLM to extract a structured observation from tool data."""
-    prompt = f"""Extract a concise, meaningful observation from this tool execution.
-
-Tool: {tool_name}
-Working Directory: {cwd}
-Input: {tool_input[:2000]}
-Output: {tool_response[:2000]}
-
-Respond in JSON with these fields:
-- "title": short headline (max 80 chars) capturing the core action
-- "type": one of: bugfix, feature, refactor, discovery, decision, change
-- "content": 2-4 sentences describing WHAT happened and WHY it matters. This is the primary searchable text.
-- "subtitle": one-line secondary label or tags (max 100 chars)
-- "narrative": optional broader context or reasoning (1-2 sentences, or null if not needed)
-- "skip": true if this tool execution has no learning value (routine operations, failed reads, etc.)
-
-Rules:
-- Focus on the LEARNING or CHANGE, not the mechanics of the tool
-- If the tool execution is routine (e.g., running tests with no failures, simple file reads), set skip=true
-- Content should be self-contained and understandable without seeing the raw tool data
-- Use the working directory to infer project context
-
-Respond with ONLY valid JSON, no markdown fences."""
-
-    try:
-        response = await llm_complete(
-            [LlmMessage(role="user", content=prompt)],
-            max_tokens=512,
-        )
-        result = parse_llm_json(response)
-
-        if result.get("skip"):
-            return None
-
-        return result
-    except Exception:
-        logger.exception("Extraction failed")
-        return None
+async def api_ingest() -> JSONResponse:
+    """Retired PostToolUse capture: per-tool observations were agent exhaust."""
+    return JSONResponse(
+        {"error": "gone", "error_description": "POST /api/ingest is retired; nothing was stored"},
+        status_code=410,
+    )
 
 
 @app.post("/api/session-end")
@@ -3048,208 +2814,6 @@ If nothing worth remembering happened, return: {{"observations": [], "session_su
         )
     except Exception:
         logger.exception("Failed to process session capture")
-
-
-@mcp.tool(
-    description="Generate a routine daily memory review for one date. "
-    "Base memory-scope tool like search/timeline, not an evolution-gated briefing. "
-    "Returns date-bounded entries, source references, unresolved inbox captures, and counts. "
-    "Params: date (YYYY-MM-DD, required), project (optional filter)"
-)
-@logged_tool
-async def daily_review(
-    date: str,
-    project: str | None = None,
-) -> str:
-    """Generate a routine daily review using base memory-scope reads."""
-    try:
-        dl = get_dl()
-        result = await generate_daily_review(dl, date=date, project=project)
-        return json.dumps(asdict(result), default=str)
-    except Exception:
-        logger.exception("daily_review failed")
-        raise
-
-
-@mcp.tool(
-    description="Generate weekly briefing: memory counts, top entities, theme trends (emerging/declining), "
-    "open loops (unresolved action items), cross-project connections, and decay warnings (stale memories). "
-    "Params: weeks_back (default 1), project (optional filter)"
-)
-@logged_tool
-async def weekly_briefing(
-    weeks_back: int = 1,
-    project: str | None = None,
-) -> str:
-    """Generate a structured weekly briefing with cross-type time-bridged insights."""
-    _require_scope("evolution")
-    try:
-        dl = get_dl()
-        result = await generate_weekly_briefing(dl, weeks_back=weeks_back, project=project)
-        return json.dumps(asdict(result), default=str)
-    except Exception:
-        logger.exception("weekly_briefing failed")
-        raise
-
-
-@mcp.tool(description="Analyze briefing engagement: response rates by type over last N days. Returns EngagementReport.")
-@logged_tool
-async def analyze_briefing_engagement(
-    days_back: int = 7,
-    project: str | None = None,
-) -> str:
-    """Analyze briefing engagement: response rates by type over last N days."""
-    _require_scope("evolution")
-    dl = get_dl()
-    try:
-        report = await analyze_engagement(dl, days_back=days_back, project=project)
-        return json.dumps({
-            "period_days": report.period_days,
-            "total_briefings": report.total_briefings,
-            "has_sufficient_data": report.has_sufficient_data,
-            "by_type": [
-                {
-                    "briefing_type": e.briefing_type,
-                    "total_count": e.total_count,
-                    "responded_count": e.responded_count,
-                    "response_rate": e.response_rate,
-                }
-                for e in report.by_type
-            ],
-        })
-    except Exception:
-        logger.exception("analyze_briefing_engagement failed")
-        raise
-
-
-@mcp.tool(description="Generate ONE self-improvement suggestion based on engagement (rate-limited to 1 per 7 days). Returns suggestion or null.")
-@logged_tool
-async def generate_evolution_suggestion(
-    days_back: int = 7,
-    project: str | None = None,
-) -> str:
-    """Generate one self-improvement suggestion based on briefing engagement."""
-    _require_scope("evolution")
-    dl = get_dl()
-    try:
-        report = await analyze_engagement(dl, days_back=days_back, project=project)
-        suggestion = await generate_suggestion(report, dl, project=project)
-        if suggestion is None:
-            return json.dumps({"suggestion": None})
-        return json.dumps({
-            "suggestion": {
-                "id": suggestion.id,
-                "action": suggestion.action,
-                "briefing_type": suggestion.briefing_type,
-                "reason": suggestion.reason,
-                "response_rate": suggestion.response_rate,
-            }
-        })
-    except Exception:
-        logger.exception("generate_evolution_suggestion failed")
-        raise
-
-
-@mcp.tool(description="Log approval/rejection of an evolution suggestion. Approved changes saved as type=evolution. briefing_type, if provided, enables 30-day rejection suppression so the same briefing type is not re-proposed within 30 days.")
-@logged_tool
-async def log_evolution_approval(
-    suggestion_id: int,
-    approved: bool,
-    project: str | None = None,
-    briefing_type: str | None = None,
-) -> str:
-    """Log approval or rejection of an evolution suggestion."""
-    _require_scope("evolution")
-    dl = get_dl()
-    try:
-        await _log_evolution_approval(dl, suggestion_id=suggestion_id, approved=approved, project=project, briefing_type=briefing_type)
-        action_label = "approved" if approved else "rejected"
-        return json.dumps({"status": "logged", "suggestion_id": suggestion_id, "action": action_label})
-    except Exception:
-        logger.exception("log_evolution_approval failed")
-        raise
-
-
-@mcp.tool(description="Query evolution history: past suggestions and approvals.")
-@logged_tool
-async def query_evolution_history_tool(
-    limit: int = 20,
-    project: str | None = None,
-) -> str:
-    """Query evolution history: past suggestions and approvals."""
-    _require_scope("evolution")
-    dl = get_dl()
-    try:
-        memories = await query_evolution_history(dl, limit=limit, project=project)
-        return json.dumps({
-            "count": len(memories),
-            "history": [
-                {
-                    "id": m.id,
-                    "title": m.title,
-                    "metadata": m.metadata,
-                    "created_at": m.created_at,
-                }
-                for m in memories
-            ],
-        })
-    except Exception:
-        logger.exception("query_evolution_history_tool failed")
-        raise
-
-
-@mcp.tool(
-    description=(
-        "Regenerate session_summary memories from raw JSONL transcripts. "
-        "Reads transcripts from transcript_root (default ~/.claude/projects/), "
-        "finds matching sessions in the DB, and re-summarizes using the LLM. "
-        "Use dry_run=True (default) to preview the plan without making changes. "
-        "Set delete_orphans=True to delete session summaries with no matching transcript. "
-        "Returns JSON with regenerated_count, orphan_count, transcript_missing_list, new_summary_ids."
-    )
-)
-@logged_tool
-async def regenerate_summaries_from_transcripts(
-    scope: str | None = None,
-    transcript_root: str = "~/.claude/projects/",
-    dry_run: bool = True,
-    delete_orphans: bool = False,
-) -> str:
-    """Regenerate session_summary memories from raw JSONL transcripts."""
-    from open_brain.regenerate import RegenerateParams, regenerate_summaries
-
-    dl = get_dl()
-    params = RegenerateParams(
-        scope=scope,
-        transcript_root=transcript_root,
-        dry_run=dry_run,
-        delete_orphans=delete_orphans,
-    )
-    try:
-        result = await regenerate_summaries(dl, params)
-    except Exception:
-        logger.exception("regenerate_summaries_from_transcripts failed")
-        raise
-
-    return json.dumps({
-        "regenerated_count": result.regenerated_count,
-        "orphan_count": result.orphan_count,
-        "transcript_missing_list": result.transcript_missing_list,
-        "new_summary_ids": result.new_summary_ids,
-        "failures": result.failures,
-        "plan": [
-            {
-                "session_ref": p.session_ref,
-                "existing_memory_ids": p.existing_memory_ids,
-                "transcript_found": p.transcript_found,
-                "transcript_path": p.transcript_path,
-                "transcript_turn_count": p.transcript_turn_count,
-                "action": p.action,
-            }
-            for p in result.plan
-        ],
-        "dry_run": dry_run,
-    })
 
 
 @mcp.tool(

@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 import hashlib
 import importlib.util
 import json
@@ -22,7 +21,6 @@ ALL_CAPABILITIES = [
     "open-brain-ccd",
     "open-brain-hws",
     "open-brain-slu",
-    "open-brain-5qo",
     "open-brain-amq",
     "open-brain-brt",
     "open-brain-jhg",

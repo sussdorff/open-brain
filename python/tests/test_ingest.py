@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -70,73 +70,28 @@ def _bearer_headers() -> str:
 # ─── POST /api/ingest ─────────────────────────────────────────────────────────
 
 class TestApiIngest:
+    """POST /api/ingest is retired: authenticated callers get 410 and nothing is stored."""
+
     @pytest.mark.asyncio
-    async def test_valid_api_key_returns_202(self, api_client, mock_dl):
+    @pytest.mark.parametrize("tool_name", ["Edit", "Bash", "Read"])
+    async def test_authenticated_ingest_returns_410_and_stores_nothing(
+        self, api_client, mock_dl, tool_name
+    ):
         with patch("open_brain.server.get_dl", return_value=mock_dl):
-            with patch("open_brain.server.asyncio.create_task"):
+            with patch("open_brain.server.asyncio.create_task") as mock_task:
                 resp = await api_client.post(
                     "/api/ingest",
-                    json={
-                        "tool_name": "Edit",
-                        "tool_input": "some code change",
-                        "tool_response": "success",
-                        "project": "open-brain",
-                        "session_id": "sess-123",
-                    },
+                    json={"tool_name": tool_name, "tool_input": "x", "tool_response": "y"},
                     headers=_api_headers(),
                 )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "accepted"
-
-    @pytest.mark.asyncio
-    async def test_skipped_tool_returns_202_with_status_skipped(self, api_client):
-        """Tools in the server-side skip list return 202 with status=skipped."""
-        resp = await api_client.post(
-            "/api/ingest",
-            json={"tool_name": "Read"},
-            headers=_api_headers(),
-        )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "skipped"
-
-    @pytest.mark.asyncio
-    async def test_glob_tool_is_skipped(self, api_client):
-        resp = await api_client.post(
-            "/api/ingest",
-            json={"tool_name": "Glob"},
-            headers=_api_headers(),
-        )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "skipped"
-
-    @pytest.mark.asyncio
-    async def test_grep_tool_is_skipped(self, api_client):
-        resp = await api_client.post(
-            "/api/ingest",
-            json={"tool_name": "Grep"},
-            headers=_api_headers(),
-        )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "skipped"
-
-    @pytest.mark.asyncio
-    async def test_edit_tool_is_not_skipped(self, api_client, mock_dl):
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            with patch("open_brain.server.asyncio.create_task"):
-                resp = await api_client.post(
-                    "/api/ingest",
-                    json={"tool_name": "Edit", "tool_input": "x", "tool_response": "y"},
-                    headers=_api_headers(),
-                )
-        assert resp.status_code == 202
-        assert resp.json()["status"] == "accepted"
+        assert resp.status_code == 410
+        assert resp.json()["error"] == "gone"
+        mock_task.assert_not_called()
+        mock_dl.save_memory.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_missing_api_key_returns_401(self, api_client):
-        resp = await api_client.post(
-            "/api/ingest",
-            json={"tool_name": "Edit"},
-        )
+        resp = await api_client.post("/api/ingest", json={"tool_name": "Edit"})
         assert resp.status_code == 401
 
     @pytest.mark.asyncio
@@ -147,40 +102,6 @@ class TestApiIngest:
             headers={"X-API-Key": "wrong-key"},
         )
         assert resp.status_code == 401
-
-    @pytest.mark.asyncio
-    async def test_bearer_token_also_accepted(self, api_client, mock_dl):
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            with patch("open_brain.server.asyncio.create_task"):
-                resp = await api_client.post(
-                    "/api/ingest",
-                    json={"tool_name": "Write"},
-                    headers={"Authorization": _bearer_headers()},
-                )
-        assert resp.status_code == 202
-
-    @pytest.mark.asyncio
-    async def test_create_task_is_called_for_non_skipped_tool(self, api_client, mock_dl):
-        """Background processing task is spawned for non-skipped tools."""
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            with patch("open_brain.server.asyncio.create_task") as mock_task:
-                await api_client.post(
-                    "/api/ingest",
-                    json={"tool_name": "Bash", "tool_input": "npm test", "tool_response": "ok"},
-                    headers=_api_headers(),
-                )
-        mock_task.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_create_task_not_called_for_skipped_tool(self, api_client):
-        """Background task is NOT spawned when the tool is in the skip list."""
-        with patch("open_brain.server.asyncio.create_task") as mock_task:
-            await api_client.post(
-                "/api/ingest",
-                json={"tool_name": "Read"},
-                headers=_api_headers(),
-            )
-        mock_task.assert_not_called()
 
 
 # ─── GET /api/context ─────────────────────────────────────────────────────────

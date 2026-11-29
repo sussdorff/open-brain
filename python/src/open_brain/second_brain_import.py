@@ -807,7 +807,6 @@ async def _import_vault_reconcile(
                         "producer": "second-brain-import",
                         "source_ref": f"second-brain:{note.source_ref}",
                     },
-                    dedup_mode="skip",
                 )
             )
             items_by_source_ref[note.source_ref]["memory_id"] = result.id

@@ -224,4 +224,4 @@ If you need OpenAPI inclusion, convert the endpoint to use the standard FastAPI 
 - **Memory lifecycle** — Saved summaries are subject to decay and triage like any other memory (can be promoted, archived, merged)
 - **Session search** — Summaries are searchable by project, session_ref, worktree (via metadata filtering)
 - **Entity extraction** — If entity extraction is enabled post-save, summaries may be enriched with extracted entities
-- **Metadata filtering** — search() and triage_memories() support metadata_filter to find summaries by worktree or agent
+- **Metadata filtering** — search() supports metadata_filter to find summaries by worktree or agent

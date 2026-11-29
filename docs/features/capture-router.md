@@ -114,20 +114,10 @@ result = await save_memory(
 # Metadata now includes: capture_template="decision", what="...", rationale="..."
 ```
 
-### With triage_memories
+### With lifecycle tools
 
-Structured fields set by Capture Router become **available in triage recommendation**:
-
-- Triage LLM can read `memory.metadata.capture_template` to know the memory's domain
-- Action items from meetings are available for "create issue" action
-- Decision rationale is preserved for "promote to standards"
-
-### With refine_memories
-
-Refined memories **preserve capture_template** — they are not reclassified:
-
-- If a meeting memory is merged with another, the resulting memory keeps `capture_template="meeting"`
-- Stability and priority adjustments don't touch the capture template
+`triage_memories` and `refine_memories` were removed in cognovis/open-brain#37. Memories are no
+longer merged, so a stored `capture_template` is never reclassified or lost.
 
 ### With search and retrieval
 

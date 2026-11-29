@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json as _json
 import logging
-import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -14,7 +13,6 @@ import asyncpg
 
 from open_brain.config import get_config
 from open_brain.data_layer.embedding import (
-    embed,
     embed_with_usage,
     embed_query_with_usage,
     to_pg_vector,
@@ -27,9 +25,6 @@ from open_brain.data_layer.interface import (
     IMPORTANCE_VALUES,
     VALID_LINK_TYPES,
     ApprovedCanonicalEntityUpdateParams,
-    ClusterPlan,
-    CompactParams,
-    CompactResult,
     CaptureTransitionParams,
     DecayParams,
     DecayResult,
@@ -44,24 +39,16 @@ from open_brain.data_layer.interface import (
     Memory,
     OriginProvenance,
     OriginProvenanceConflictError,
-    RefineAction,
-    RefineParams,
-    RefineResult,
     SaveMemoryParams,
     SaveMemoryResult,
     SearchParams,
-    TriageParams,
-    TriageResult,
     UpdateMemoryParams,
     SearchResult,
     TimelineParams,
     TimelineResult,
-    is_canonical_entity,
-    rank_importance,
     validate_capture_status,
     validate_origin_provenance,
 )
-from open_brain.data_layer.refine import analyze_with_llm
 from open_brain.epistemic_provenance import (
     EpistemicProvenanceValidationError,
     ensure_epistemic_provenance,
@@ -73,7 +60,55 @@ from open_brain.ingest.runs import get_current_run_id
 
 logger = logging.getLogger(__name__)
 
-DEDUP_WINDOW_DAYS = 30  # How far back the content-hash dedup check looks
+# ADR-0002: memories routed to this project stay out of standard retrieval
+# until the owner reviews them.
+QUARANTINE_PROJECT = "people-quarantine"
+
+# German and English stemmed lexemes share one stored tsvector, so a query
+# matches when either language's stemmer recognises it.
+SEARCH_VECTOR_EXPRESSION = " || ".join(
+    f"setweight(to_tsvector('{language}'::regconfig, COALESCE({column}, ''::text)), '{weight}'::\"char\")"
+    for column, weight in (("title", "A"), ("subtitle", "B"), ("narrative", "C"), ("content", "D"))
+    for language in ("english", "german")
+)
+
+
+def normalized_content_hash(text: str) -> str:
+    """Hash of text with case and whitespace runs folded, for exact dedup."""
+    return hashlib.sha256(" ".join(text.split()).casefold().encode()).hexdigest()
+
+
+def fts_query(placeholder: str) -> str:
+    """Return the bilingual tsquery for one text placeholder (``$1``, ``query_text``)."""
+    return (
+        f"(websearch_to_tsquery('english', {placeholder}) || "
+        f"websearch_to_tsquery('german', {placeholder}))"
+    )
+
+
+def quarantine_exclusion_predicate(index_column: str, metadata_column: str | None) -> str:
+    """SQL predicate that drops people-quarantine rows (ADR-0002)."""
+    predicate = (
+        f"{index_column} IS DISTINCT FROM "
+        f"(SELECT qi.id FROM memory_indexes qi WHERE qi.name = '{QUARANTINE_PROJECT}')"
+    )
+    if metadata_column is not None:
+        predicate += f" AND ({metadata_column}->'contains_pii_hint') IS DISTINCT FROM 'true'::jsonb"
+    return predicate
+
+
+def active_retrieval_predicate(alias: str = "m") -> str:
+    """SQL predicate for rows standard retrieval may return.
+
+    Excludes archived, migration-superseded and people-quarantine rows, also when
+    a caller filters by capture status.
+    """
+    parts = [
+        f"({alias}.metadata->>'status' IS NULL OR {alias}.metadata->>'status' <> 'archived')",
+        f"{alias}.metadata #>> '{{session_knowledge_migration,superseded_by_operation}}' IS NULL",
+        quarantine_exclusion_predicate(f"{alias}.index_id", f"{alias}.metadata"),
+    ]
+    return "(" + " AND ".join(parts) + ")"
 
 
 def _metadata_with_origin_provenance(
@@ -257,7 +292,7 @@ def _row_float(row: Any, key: str, default: float = 0.0) -> float:
         value = row.get(key, default)
     return float(default if value is None else value)
 
-# ─── compact_memories helpers ─────────────────────────────────────────────────
+# ─── canonical entity helpers ─────────────────────────────────────────────────
 
 def canonical_entity_protection_predicate(alias: str | None = None) -> str:
     """Return the shared SQL predicate that excludes protected canonical entities."""
@@ -269,51 +304,6 @@ def canonical_entity_select_predicate(alias: str | None = None) -> str:
     """Return the shared SQL predicate that selects protected canonical entities."""
     metadata_ref = f"{alias}.metadata" if alias else "metadata"
     return f"{metadata_ref}->>'{CANONICAL_ENTITY_METADATA_KEY}' = 'true'"
-
-
-def _canonical_entity_protection_filter(alias: str | None = None) -> str:
-    """Return an AND-prefixed canonical entity protection SQL clause."""
-    return f"AND {canonical_entity_protection_predicate(alias)}"
-
-
-async def _filter_out_newly_canonical(
-    conn: asyncpg.Connection, ids: list[int]
-) -> list[int]:
-    """Return the subset of ids that are still safe to repoint/delete.
-
-    Re-checks canonical protection immediately before a destructive
-    mutation-site step (relationship repointing, usage-log deletion) to narrow
-    the race window between candidate planning and execution. A memory promoted
-    to a protected canonical entity in that window is dropped here so its
-    relationships and usage history are left intact. The final memories DELETE
-    is still separately guarded by canonical_entity_protection_predicate() as
-    the last line of defense. Input order is preserved.
-    """
-    if not ids:
-        return []
-    rows = await conn.fetch(
-        f"SELECT id FROM memories WHERE id = ANY($1::int[]) "
-        f"AND {canonical_entity_protection_predicate()}",
-        ids,
-    )
-    safe = {row["id"] for row in rows}
-    return [memory_id for memory_id in ids if memory_id in safe]
-
-
-def _parse_execute_count(result: str | None) -> int:
-    """Parse asyncpg execute() row-count strings such as 'UPDATE 3'."""
-    parts = result.split() if isinstance(result, str) else []
-    if len(parts) >= 2 and parts[-1].isdigit():
-        return int(parts[-1])
-    return 0
-
-
-def _coerce_count(value: Any) -> int:
-    """Convert DB count values to int, treating mock placeholders as zero."""
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _metadata_from_row(row: Any) -> dict[str, Any]:
@@ -334,125 +324,6 @@ def _row_is_protected_canonical_entity(row: Any) -> bool:
     """Return True when a fetched row has the canonical protection marker."""
     return _metadata_from_row(row).get(CANONICAL_ENTITY_METADATA_KEY) is True
 
-
-async def _repoint_relationships(
-    conn: asyncpg.Connection,
-    source_id: int,
-    target_id: int,
-) -> int:
-    """Repoint memory_relationships rows from source_id to target_id."""
-    total_affected = 0
-    result = await conn.execute(
-        """
-        DELETE FROM memory_relationships
-        WHERE (source_id = $1 AND target_id = $2)
-           OR (source_id = $2 AND target_id = $1)
-        """,
-        source_id,
-        target_id,
-    )
-    total_affected += _parse_execute_count(result)
-
-    result = await conn.execute(
-        """
-        DELETE FROM memory_relationships
-        WHERE source_id = $1
-          AND EXISTS (
-            SELECT 1 FROM memory_relationships r2
-            WHERE r2.source_id = $2
-              AND r2.target_id = memory_relationships.target_id
-              AND r2.relation_type = memory_relationships.relation_type
-          )
-        """,
-        source_id,
-        target_id,
-    )
-    total_affected += _parse_execute_count(result)
-
-    result = await conn.execute(
-        """
-        DELETE FROM memory_relationships
-        WHERE target_id = $1
-          AND EXISTS (
-            SELECT 1 FROM memory_relationships r2
-            WHERE r2.target_id = $2
-              AND r2.source_id = memory_relationships.source_id
-              AND r2.relation_type = memory_relationships.relation_type
-          )
-        """,
-        source_id,
-        target_id,
-    )
-    total_affected += _parse_execute_count(result)
-
-    result = await conn.execute(
-        """
-        UPDATE memory_relationships
-        SET source_id = CASE WHEN source_id = $1 THEN $2 ELSE source_id END,
-            target_id = CASE WHEN target_id = $1 THEN $2 ELSE target_id END
-        WHERE source_id = $1 OR target_id = $1
-        """,
-        source_id,
-        target_id,
-    )
-    total_affected += _parse_execute_count(result)
-    return total_affected
-
-def _build_clusters(ids: list[int], edges: list[tuple[int, int]]) -> list[list[int]]:
-    """Union-find over edges; return only clusters with >= 2 members."""
-    parent: dict[int, int] = {i: i for i in ids}
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]  # path compression
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
-    for a, b in edges:
-        union(a, b)
-
-    # Group by root
-    groups: dict[int, list[int]] = {}
-    for i in ids:
-        root = find(i)
-        groups.setdefault(root, []).append(i)
-
-    return [members for members in groups.values() if len(members) >= 2]
-
-
-def _select_canonical(members: list[int], rows: dict[int, Any], strategy: str) -> int:
-    """Select the canonical memory ID from a cluster according to strategy."""
-    if strategy == "keep_latest":
-        return max(members, key=lambda i: rows[i]["created_at"])
-    if strategy == "keep_most_comprehensive":
-        return max(
-            members,
-            key=lambda i: len((rows[i]["content"] or "").replace("---", "").strip()),
-        )
-    # Default: keep_highest_access, tiebreak by updated_at
-    return max(
-        members,
-        key=lambda i: (rows[i]["access_count"], rows[i]["updated_at"]),
-    )
-
-
-# compact_memories also excludes 'archived' (in addition to materialized/discarded)
-# because compaction should only touch actively-managed memories.
-_active_lifecycle_filter = (
-    "AND (metadata->>'status' IS NULL "
-    "OR metadata->>'status' NOT IN ('materialized', 'discarded', 'archived')) "
-    "AND (metadata->>'do_not_compact' IS NULL "
-    "OR metadata->>'do_not_compact' != 'true')"
-)
-_compact_lifecycle_filter = (
-    f"{_active_lifecycle_filter} "
-    f"{_canonical_entity_protection_filter()}"
-)
 
 _LIFECYCLE_STATUS_VALUES: frozenset[str] = frozenset(
     ["open", "materialized", "discarded", "archived"]
@@ -569,6 +440,32 @@ def suppress_migrations() -> None:
     _migrations_suppressed = True
 
 
+async def _ensure_bilingual_search_vector(conn: asyncpg.Connection) -> None:
+    """Rebuild memories.search_vector with German and English lexemes once.
+
+    A stored generated column cannot change its expression in place on every
+    supported Postgres, so a column still built from English alone is dropped
+    and re-added (one table rewrite) together with its GIN index.
+    """
+    expression = await conn.fetchval(
+        """SELECT generation_expression FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'memories' AND column_name = 'search_vector'"""
+    )
+    if expression is not None and "german" in expression:
+        return
+    async with conn.transaction():
+        await conn.execute("DROP INDEX IF EXISTS idx_memories_search_vector")
+        await conn.execute("ALTER TABLE memories DROP COLUMN IF EXISTS search_vector")
+        await conn.execute(
+            "ALTER TABLE memories ADD COLUMN search_vector TSVECTOR "
+            f"GENERATED ALWAYS AS ({SEARCH_VECTOR_EXPRESSION}) STORED"
+        )
+        await conn.execute(
+            "CREATE INDEX idx_memories_search_vector ON memories USING gin(search_vector)"
+        )
+
+
 async def _run_migrations(conn: asyncpg.Connection) -> None:
     """Run idempotent schema/data migrations for the data layer."""
     # Idempotent migrations
@@ -607,6 +504,11 @@ async def _run_migrations(conn: asyncpg.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_memories_content_hash
         ON memories ((metadata->>'content_hash'))
         WHERE metadata->>'content_hash' IS NOT NULL;
+    """)
+    await conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memories_normalized_content_hash
+        ON memories ((metadata->>'normalized_content_hash'))
+        WHERE metadata->>'normalized_content_hash' IS NOT NULL;
     """)
     await conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_memory_capture_status
@@ -796,6 +698,7 @@ async def _run_migrations(conn: asyncpg.Connection) -> None:
             FOR EACH ROW
             EXECUTE PROCEDURE reject_memory_promotion_events_mutation();
     """)
+    await _ensure_bilingual_search_vector(conn)
     # Drop every known hybrid_search signature before recreating the canonical one.
     # Postgres treats different argument-type lists as separate overloads, so
     # CREATE OR REPLACE leaves stale legacy signatures untouched; it also cannot
@@ -812,7 +715,7 @@ async def _run_migrations(conn: asyncpg.Connection) -> None:
             DROP FUNCTION IF EXISTS public.hybrid_search(TEXT, vector, INTEGER, INTEGER, INTEGER, TEXT, JSONB);
             DROP FUNCTION IF EXISTS public.hybrid_search(TEXT, vector, INTEGER, INTEGER, INTEGER, TEXT, JSONB, TEXT);
         """)
-        await conn.execute("""
+        await conn.execute(f"""
             CREATE OR REPLACE FUNCTION public.hybrid_search(
                 query_text text,
                 query_embedding vector,
@@ -830,21 +733,16 @@ async def _run_migrations(conn: asyncpg.Connection) -> None:
               WITH fts AS (
                 SELECT m.id,
                        ROW_NUMBER() OVER (
-                         ORDER BY ts_rank_cd(m.search_vector, websearch_to_tsquery('english', query_text)) DESC
+                         ORDER BY ts_rank_cd(m.search_vector, {fts_query("query_text")}) DESC
                        ) AS rank
                 FROM memories m
-                WHERE m.search_vector @@ websearch_to_tsquery('english', query_text)
+                WHERE m.search_vector @@ {fts_query("query_text")}
                   AND (p_index_id IS NULL OR m.index_id = p_index_id)
                   AND (p_user_id IS NULL OR m.user_id = p_user_id)
                   AND (p_metadata_filter IS NULL OR m.metadata @> p_metadata_filter)
                   AND (p_capture_status IS NULL OR m.metadata->>'capture_status' = p_capture_status)
-                  AND (
-                    p_capture_status IS NOT NULL
-                    OR m.metadata->>'status' IS NULL
-                    OR m.metadata->>'status' <> 'archived'
-                  )
-                  AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL
-                ORDER BY ts_rank_cd(m.search_vector, websearch_to_tsquery('english', query_text)) DESC
+                  AND {active_retrieval_predicate("m")}
+                ORDER BY ts_rank_cd(m.search_vector, {fts_query("query_text")}) DESC
                 LIMIT match_limit * 2
               ),
               vec AS (
@@ -856,12 +754,7 @@ async def _run_migrations(conn: asyncpg.Connection) -> None:
                   AND (p_user_id IS NULL OR m.user_id = p_user_id)
                   AND (p_metadata_filter IS NULL OR m.metadata @> p_metadata_filter)
                   AND (p_capture_status IS NULL OR m.metadata->>'capture_status' = p_capture_status)
-                  AND (
-                    p_capture_status IS NOT NULL
-                    OR m.metadata->>'status' IS NULL
-                    OR m.metadata->>'status' <> 'archived'
-                  )
-                  AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL
+                  AND {active_retrieval_predicate("m")}
                 ORDER BY m.embedding <=> query_embedding
                 LIMIT match_limit * 2
               ),
@@ -1292,22 +1185,12 @@ class PostgresDataLayer:
                 param_idx += 1
             # FTS fallback when hybrid failed but we have a query
             if query:
-                conditions.append(
-                    f"m.search_vector @@ websearch_to_tsquery('english', ${param_idx})"
-                )
+                conditions.append(f"m.search_vector @@ {fts_query(f'${param_idx}')}")
                 values.append(query)
                 param_idx += 1
-            # Normal browse/retrieval excludes archived + migration-superseded rows.
-            # Capture-inbox browse (explicit capture_status) may include archived lifecycle
-            # captures, but still hides migration-superseded sources.
-            conditions.append(
-                "m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL"
-            )
-            if params.capture_status is None:
-                conditions.append(
-                    "(m.metadata->>'status' IS NULL "
-                    "OR m.metadata->>'status' <> 'archived')"
-                )
+            # Browse/retrieval excludes archived, migration-superseded and
+            # people-quarantine rows, also when filtering by capture_status.
+            conditions.append(active_retrieval_predicate("m"))
 
             where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
             order_by = "m.created_at ASC" if params.order_by == "oldest" else "m.created_at DESC"
@@ -1424,7 +1307,7 @@ class PostgresDataLayer:
         content_hashes: list[str],
         index_id: int = 1,
     ) -> dict[str, int]:
-        """Return recent exact-content duplicate IDs in save-memory dedup scope."""
+        """Return exact-content duplicate IDs in save-memory dedup scope."""
         unique_hashes: list[str] = []
         seen: set[str] = set()
         for content_hash in content_hashes:
@@ -1446,12 +1329,10 @@ class PostgresDataLayer:
                 FROM memories
                 WHERE metadata->>'content_hash' = ANY($1::text[])
                   AND index_id = $2
-                  AND created_at > NOW() - ($3 * INTERVAL '1 day')
                 ORDER BY created_at DESC
                 """,
                 unique_hashes,
                 index_id,
-                DEDUP_WINDOW_DAYS,
             )
 
         memory_ids: dict[str, int] = {}
@@ -1498,7 +1379,7 @@ class PostgresDataLayer:
 
             # ── Date window mode ──
             if not anchor_id and not params.query and (params.date_start or params.date_end):
-                conditions: list[str] = []
+                conditions: list[str] = [active_retrieval_predicate("m")]
                 values: list[Any] = []
                 param_idx = 1
 
@@ -1538,9 +1419,10 @@ class PostgresDataLayer:
 
                 row = await conn.fetchrow(
                     f"""SELECT m.id FROM memories m
-                       WHERE m.search_vector @@ websearch_to_tsquery('english', $1)
+                       WHERE m.search_vector @@ {fts_query('$1')}
+                         AND {active_retrieval_predicate("m")}
                        {index_filter}
-                       ORDER BY ts_rank_cd(m.search_vector, websearch_to_tsquery('english', $1)) DESC
+                       ORDER BY ts_rank_cd(m.search_vector, {fts_query('$1')}) DESC
                        LIMIT 1""",
                     *query_values,
                 )
@@ -1554,12 +1436,15 @@ class PostgresDataLayer:
             depth_after = params.depth_after if params.depth_after is not None else 5
 
             anchor_row = await conn.fetchrow(
-                "SELECT created_at, session_id FROM memories WHERE id = $1", anchor_id
+                f"""SELECT m.created_at FROM memories m
+                   WHERE m.id = $1 AND {active_retrieval_predicate("m")}""",
+                anchor_id,
             )
             if not anchor_row:
                 return TimelineResult(results=[], anchor_id=None)
 
             index_filter = "AND m.index_id = $2" if index_id is not None else ""
+            active = active_retrieval_predicate("m")
             base_values: list[Any] = [anchor_row["created_at"]]
             if index_id is not None:
                 base_values.append(index_id)
@@ -1567,12 +1452,12 @@ class PostgresDataLayer:
             rows = await conn.fetch(
                 f"""(SELECT m.id, m.index_id, m.user_id, m.session_id, m.type, m.title, m.subtitle, m.narrative, m.content,
                          m.metadata, m.priority, m.stability, m.access_count, m.last_accessed_at, m.last_decay_at, m.created_at, m.updated_at, m.importance
-                  FROM memories m WHERE m.created_at <= $1 {index_filter}
+                  FROM memories m WHERE m.created_at <= $1 AND {active} {index_filter}
                   ORDER BY m.created_at DESC LIMIT {depth_before + 1})
                  UNION ALL
                  (SELECT m.id, m.index_id, m.user_id, m.session_id, m.type, m.title, m.subtitle, m.narrative, m.content,
                          m.metadata, m.priority, m.stability, m.access_count, m.last_accessed_at, m.last_decay_at, m.created_at, m.updated_at, m.importance
-                  FROM memories m WHERE m.created_at > $1 {index_filter}
+                  FROM memories m WHERE m.created_at > $1 AND {active} {index_filter}
                   ORDER BY m.created_at ASC LIMIT {depth_after})
                  ORDER BY created_at ASC""",
                 *base_values,
@@ -1586,14 +1471,20 @@ class PostgresDataLayer:
         *,
         track_retrieval: bool = True,
     ) -> list[Memory]:
-        """Bulk fetch memories by IDs, optionally without recall side effects."""
+        """Bulk fetch memories by IDs, optionally without recall side effects.
+
+        Archived, migration-superseded and people-quarantine rows (ADR-0002) are
+        never returned: an ID obtained earlier does not bring withdrawn or
+        unreviewed content back. Operators read archived rows in the database.
+        """
         if not ids:
             return []
         pool = await get_pool()
         async with pool.acquire() as conn:
             placeholders = ", ".join(f"${i+1}" for i in range(len(ids)))
             rows = await conn.fetch(
-                f"SELECT * FROM memories WHERE id IN ({placeholders}) ORDER BY created_at ASC",
+                f"SELECT * FROM memories m WHERE m.id IN ({placeholders})"
+                f" AND {active_retrieval_predicate('m')} ORDER BY m.created_at ASC",
                 *ids,
             )
             memories = [_row_to_memory(r) for r in rows]
@@ -1604,6 +1495,51 @@ class PostgresDataLayer:
                     )
                 )
             return memories
+
+    async def _find_exact_duplicate(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        index_id: int,
+        content_hash: str,
+        normalized_hash: str,
+        metadata: dict[str, Any],
+    ) -> int | None:
+        """Return an active memory this write would duplicate, without a time window.
+
+        Text matches by normalized hash (or the raw hash older rows carry). A write
+        naming its source (``source_ref``, ``filePath`` or the origin provenance
+        ``source_ref``) only matches the same source and revision, so copies from
+        other sources and new revisions stay separate entries. Semantic similarity
+        never makes a duplicate.
+        """
+        provenance = metadata.get("provenance")
+        origin = provenance.get("origin") if isinstance(provenance, dict) else None
+        source = (
+            metadata.get("source_ref")
+            or metadata.get("filePath")
+            or (origin.get("source_ref") if isinstance(origin, dict) else None)
+        )
+        conditions = [
+            "index_id = $1",
+            "(metadata->>'normalized_content_hash' = $2 OR metadata->>'content_hash' = $3)",
+            "(metadata->>'status' IS NULL OR metadata->>'status' <> 'archived')",
+            "metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL",
+        ]
+        values: list[Any] = [index_id, normalized_hash, content_hash]
+        if source is not None:
+            conditions.append(
+                "COALESCE(metadata->>'source_ref', metadata->>'filePath', "
+                "metadata #>> '{provenance,origin,source_ref}') = $4"
+            )
+            conditions.append("metadata->>'revision' IS NOT DISTINCT FROM $5")
+            revision = metadata.get("revision")
+            values.extend([str(source), None if revision is None else str(revision)])
+        row = await conn.fetchrow(
+            f"SELECT id FROM memories WHERE {' AND '.join(conditions)} ORDER BY id LIMIT 1",
+            *values,
+        )
+        return None if row is None else row["id"]
 
     async def save_memory(self, params: SaveMemoryParams) -> SaveMemoryResult:
         """Insert a new memory and trigger async embedding.
@@ -1646,9 +1582,16 @@ class PostgresDataLayer:
                 duplicate_of=params.duplicate_of,
             )
 
+        # ADR-0002: content an extractor flags as likely PII waits in quarantine.
+        project = (
+            QUARANTINE_PROJECT
+            if canonical_metadata.get("contains_pii_hint") is True
+            else params.project
+        )
+
         pool = await get_pool()
         async with pool.acquire() as conn:
-            index_id = await self._resolve_index_id(conn, params.project)
+            index_id = await self._resolve_index_id(conn, project)
 
             # ── Upsert path for session_summary ──
             if params.type == "session_summary" and params.session_ref:
@@ -1690,6 +1633,9 @@ class PostgresDataLayer:
                         base_metadata = dict(canonical_metadata)
                         content_hash_replace = hashlib.sha256(params.text.encode()).hexdigest()
                         base_metadata["content_hash"] = content_hash_replace
+                        base_metadata["normalized_content_hash"] = normalized_content_hash(
+                            params.text
+                        )
                         # Inject run_id if inside an ingest_run context
                         if run_id := get_current_run_id():
                             base_metadata["run_id"] = run_id
@@ -1710,13 +1656,13 @@ class PostgresDataLayer:
                         )
                         memory_id_replace: int = row_replace["id"]
 
-                    # Kick off embedding + auto-linking outside the transaction
+                    # Kick off embedding outside the transaction
                     text_to_embed_replace = ": ".join(
                         part
                         for part in [params.title, params.subtitle, params.narrative, params.text]
                         if part
                     )
-                    asyncio.create_task(self._embed_and_link(memory_id_replace, text_to_embed_replace))
+                    asyncio.create_task(self._embed_in_background(memory_id_replace, text_to_embed_replace))
                     return SaveMemoryResult(id=memory_id_replace, message="Memory saved")
                 else:
                     # append mode: merge content into existing row under row lock
@@ -1781,78 +1727,32 @@ class PostgresDataLayer:
                             ]
                             if part
                         )
-                        asyncio.create_task(self._embed_and_link(existing_id, text_to_embed))
+                        asyncio.create_task(self._embed_in_background(existing_id, text_to_embed))
                         return SaveMemoryResult(
                             id=existing_id, message="Memory updated (upsert)"
                         )
 
-            # ── Semantic dedup (dedup_mode == "merge" only) ──
-            if params.dedup_mode == "merge":
-                config = get_config()
-                query_embedding, query_tokens = await embed_query_with_usage(params.text)
-                asyncio.create_task(self._log_embedding_tokens("query", query_tokens))
-                vec_str = to_pg_vector(query_embedding)
-                # Normalize index_id for dedup: match the same scope used by inserts.
-                search_index_id = self._scope_index_id(index_id)
-                match_row = await conn.fetchrow(
-                    """SELECT id, importance, content,
-                              1 - (embedding <=> $1::vector) AS similarity
-                       FROM memories
-                       WHERE embedding IS NOT NULL
-                         AND (index_id IS NOT DISTINCT FROM $2)
-                         AND created_at > NOW() - ($3 * INTERVAL '1 day')
-                       ORDER BY embedding <=> $1::vector
-                       LIMIT 1""",
-                    vec_str,
-                    search_index_id,
-                    DEDUP_WINDOW_DAYS,
-                )
-                if match_row is not None and match_row["similarity"] >= config.DEDUP_THRESHOLD:
-                    existing_id = match_row["id"]
-                    existing_importance: str = match_row["importance"] or "medium"
-
-                    # Higher importance wins
-                    new_importance = (
-                        params.importance
-                        if rank_importance(params.importance) > rank_importance(existing_importance)
-                        else existing_importance
-                    )
-                    # Do not mutate priority — preserve existing value
-                    await conn.execute(
-                        "UPDATE memories SET updated_at = NOW(), importance = $2 WHERE id = $1",
-                        existing_id,
-                        new_importance,
-                    )
-                    return SaveMemoryResult(
-                        id=existing_id,
-                        message="Duplicate (semantic merge)",
-                        duplicate_of=existing_id,
-                    )
-
-            # ── Content hash dedup ──
+            # ── Exact dedup: normalized content, scoped to source and revision ──
             content_hash = hashlib.sha256(params.text.encode()).hexdigest()
-            # Normalize index_id for dedup: match the same scope used by inserts.
-            content_hash_index_id = self._scope_index_id(index_id)
-            dup_row = await conn.fetchrow(
-                """SELECT id FROM memories
-                   WHERE metadata->>'content_hash' = $1
-                     AND created_at > NOW() - ($3 * INTERVAL '1 day')
-                     AND index_id = $2
-                   LIMIT 1""",
-                content_hash,
-                content_hash_index_id,
-                DEDUP_WINDOW_DAYS,
+            normalized_hash = normalized_content_hash(params.text)
+            dup_id = await self._find_exact_duplicate(
+                conn,
+                index_id=self._scope_index_id(index_id),
+                content_hash=content_hash,
+                normalized_hash=normalized_hash,
+                metadata=canonical_metadata,
             )
-            if dup_row:
+            if dup_id is not None:
                 return SaveMemoryResult(
-                    id=dup_row["id"],
+                    id=dup_id,
                     message="Duplicate content detected",
-                    duplicate_of=dup_row["id"],
+                    duplicate_of=dup_id,
                 )
 
             # ── Normal insert path ──
             base_metadata = dict(canonical_metadata)
             base_metadata["content_hash"] = content_hash
+            base_metadata["normalized_content_hash"] = normalized_hash
             base_metadata["capture_status"] = params.capture_status or "inbox"
             # Inject run_id if inside an ingest_run context
             if run_id := get_current_run_id():
@@ -1874,13 +1774,13 @@ class PostgresDataLayer:
             )
             memory_id: int = row["id"]
 
-        # Kick off embedding + auto-linking as background task
+        # Kick off embedding as a background task
         text_to_embed = ": ".join(
             part
             for part in [params.title, params.subtitle, params.narrative, params.text]
             if part
         )
-        asyncio.create_task(self._embed_and_link(memory_id, text_to_embed))
+        asyncio.create_task(self._embed_in_background(memory_id, text_to_embed))
 
         return SaveMemoryResult(id=memory_id, message="Memory saved")
 
@@ -1939,6 +1839,17 @@ class PostgresDataLayer:
                 if not updates and not has_metadata_merge:
                     return SaveMemoryResult(id=params.id, message="No fields to update")
 
+                # New content gets fresh dedup hashes, so exact dedup matches the
+                # stored text and never the replaced one.
+                hash_patch: dict[str, str] | None = None
+                if params.text is not None:
+                    hash_patch = {
+                        "content_hash": hashlib.sha256(params.text.encode()).hexdigest(),
+                        "normalized_content_hash": normalized_content_hash(params.text),
+                    }
+                    if merged_metadata is not None:
+                        merged_metadata.update(hash_patch)
+
                 # Build parameterized query
                 set_parts = []
                 values: list[Any] = []
@@ -1952,6 +1863,12 @@ class PostgresDataLayer:
                     # cannot be shallow-replaced without origin/epistemic checks.
                     set_parts.append(f"metadata = ${param_idx}::jsonb")
                     values.append(merged_metadata)
+                    param_idx += 1
+                elif hash_patch is not None:
+                    set_parts.append(
+                        f"metadata = COALESCE(metadata, '{{}}'::jsonb) || ${param_idx}::jsonb"
+                    )
+                    values.append(hash_patch)
                     param_idx += 1
                 set_parts.append("updated_at = NOW()")
 
@@ -1975,7 +1892,7 @@ class PostgresDataLayer:
                 ]
                 if part
             )
-            asyncio.create_task(self._embed_and_link(params.id, text_to_embed))
+            asyncio.create_task(self._embed_in_background(params.id, text_to_embed))
 
         return SaveMemoryResult(id=params.id, message="Memory updated")
 
@@ -2129,7 +2046,7 @@ class PostgresDataLayer:
                 ]
                 if part
             )
-            asyncio.create_task(self._embed_and_link(params.id, text_to_embed))
+            asyncio.create_task(self._embed_in_background(params.id, text_to_embed))
 
         message = (
             "Canonical entity archived"
@@ -2286,53 +2203,6 @@ class PostgresDataLayer:
             memory_id,
         )
 
-    async def _embed_and_link(self, memory_id: int, text: str) -> None:
-        """Background task: embed a memory and auto-link similar ones."""
-        try:
-            embedding, token_count = await embed_with_usage(text)
-            asyncio.create_task(self._log_embedding_tokens("document", token_count))
-            pg_vec = to_pg_vector(embedding)
-
-            pool = await get_pool()
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE memories SET embedding = $1 WHERE id = $2",
-                    pg_vec,
-                    memory_id,
-                )
-
-                # Auto-link: find top 5 similar memories with cosine similarity > 0.65
-                similar_rows = await conn.fetch(
-                    """SELECT m.id, 1 - (m.embedding <=> $1::vector) AS similarity
-                       FROM memories m
-                       WHERE m.id != $2
-                         AND m.embedding IS NOT NULL
-                         AND 1 - (m.embedding <=> $1::vector) > 0.65
-                       ORDER BY m.embedding <=> $1::vector
-                       LIMIT 5""",
-                    pg_vec,
-                    memory_id,
-                )
-
-                for similar_row in similar_rows:
-                    await conn.execute(
-                        """INSERT INTO memory_relationships (source_id, target_id, relation_type, confidence)
-                           VALUES ($1, $2, 'similar_to', $3)
-                           ON CONFLICT (source_id, target_id, relation_type) DO UPDATE SET confidence = $3""",
-                        memory_id,
-                        similar_row["id"],
-                        float(similar_row["similarity"]),
-                    )
-
-                if similar_rows:
-                    logger.info(
-                        "Auto-linked memory %d to %d similar memories",
-                        memory_id,
-                        len(similar_rows),
-                    )
-        except Exception as err:
-            logger.error("Embedding/linking failed for memory %d: %s", memory_id, err)
-
     async def search_by_concept(
         self, query: str, limit: int | None = None, project: str | None = None
     ) -> dict[str, list[Memory]]:
@@ -2348,7 +2218,7 @@ class PostgresDataLayer:
             # Fetch 3x candidates when reranking is enabled
             fetch_limit = min(max_results * 3, 100) if config.RERANK_ENABLED else max_results
 
-            conditions = ["m.embedding IS NOT NULL"]
+            conditions = ["m.embedding IS NOT NULL", active_retrieval_predicate("m")]
             values: list[Any] = [to_pg_vector(query_embedding)]
             param_idx = 2
 
@@ -2402,7 +2272,7 @@ class PostgresDataLayer:
             max_sessions = limit or 5
             index_id = await self._resolve_index_id(conn, project)
 
-            conditions: list[str] = []
+            conditions: list[str] = [quarantine_exclusion_predicate("s.index_id", "s.metadata")]
             values: list[Any] = []
             param_idx = 1
 
@@ -2411,7 +2281,7 @@ class PostgresDataLayer:
                 values.append(index_id)
                 param_idx += 1
 
-            where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+            where = f"WHERE {' AND '.join(conditions)}"
             values.append(max_sessions)
 
             rows = await conn.fetch(
@@ -3037,8 +2907,15 @@ class PostgresDataLayer:
                )"""
         )
 
+    async def _embed_in_background(self, memory_id: int, text: str) -> None:
+        """Background task: embed one memory and log, not raise, a failure."""
+        try:
+            await self._embed_memory_only(memory_id, text)
+        except Exception as err:
+            logger.error("Embedding failed for memory %d: %s", memory_id, err)
+
     async def _embed_memory_only(self, memory_id: int, text: str) -> None:
-        """Regenerate a restored memory embedding without auto-linking."""
+        """Embed one memory; writes no relationships."""
         embedding, token_count = await embed_with_usage(text)
         await self._log_embedding_tokens("document", token_count)
         pg_vec = to_pg_vector(embedding)
@@ -3049,348 +2926,6 @@ class PostgresDataLayer:
                 pg_vec,
                 memory_id,
             )
-
-    async def refine_memories(self, params: RefineParams) -> RefineResult:
-        """LLM-powered memory consolidation."""
-        pool = await get_pool()
-        limit = params.limit or 50
-        scope = params.scope or "recent"
-
-        async with pool.acquire() as conn:
-            if scope == "duplicates":
-                rows = await conn.fetch(
-                    """SELECT DISTINCT ON (m1.id)
-                         m1.id, m1.index_id, m1.user_id, m1.session_id, m1.type, m1.title, m1.subtitle, m1.narrative, m1.content,
-                         m1.metadata, m1.priority, m1.stability, m1.access_count, m1.last_accessed_at, m1.created_at, m1.updated_at, m1.importance,
-                         m2.id AS similar_id, 1 - (m1.embedding <=> m2.embedding) AS similarity
-                       FROM memories m1
-                       JOIN memories m2 ON m1.id < m2.id
-                       WHERE m1.embedding IS NOT NULL AND m2.embedding IS NOT NULL
-                         AND 1 - (m1.embedding <=> m2.embedding) > 0.85
-                       ORDER BY m1.id, similarity DESC
-                       LIMIT $1""",
-                    limit,
-                )
-                candidates = [_row_to_memory(r) for r in rows]
-            elif scope.startswith("project:"):
-                project = scope[8:]
-                index_id = await self._resolve_index_id(conn, project)
-                rows = await conn.fetch(
-                    "SELECT * FROM memories WHERE index_id = $1 ORDER BY created_at DESC LIMIT $2",
-                    self._scope_index_id(index_id),
-                    limit,
-                )
-                candidates = [_row_to_memory(r) for r in rows]
-            elif scope == "low-priority":
-                rows = await conn.fetch(
-                    "SELECT * FROM memories WHERE priority < 0.2 AND importance NOT IN ('critical', 'high') ORDER BY priority ASC LIMIT $1",
-                    limit,
-                )
-                candidates = [_row_to_memory(r) for r in rows]
-            else:
-                # "recent" - last N memories
-                rows = await conn.fetch(
-                    "SELECT * FROM memories ORDER BY created_at DESC LIMIT $1", limit
-                )
-                candidates = [_row_to_memory(r) for r in rows]
-
-        if not candidates:
-            return RefineResult(analyzed=0, actions=[], summary="No candidates found")
-
-        actions = await analyze_with_llm(candidates)
-        protected_canonical_entities = _filter_protected_refine_actions(
-            actions,
-            {memory.id: memory for memory in candidates},
-        )
-
-        # Decide skip_llm_merge per action based on scope + similarity
-        merge_actions = [a for a in actions if a.action == "merge"]
-        if scope == "duplicates" and merge_actions:
-            # Compute actual pairwise similarity for LLM-suggested merge groups
-            all_merge_ids = list({mid for a in merge_actions for mid in a.memory_ids})
-            if all_merge_ids:
-                async with pool.acquire() as conn:
-                    placeholders = ", ".join(f"${i+1}" for i in range(len(all_merge_ids)))
-                    sim_rows = await conn.fetch(
-                        f"""SELECT m1.id AS id1, m2.id AS id2,
-                                   1 - (m1.embedding <=> m2.embedding) AS similarity
-                              FROM memories m1
-                              JOIN memories m2 ON m1.id < m2.id
-                             WHERE m1.id IN ({placeholders})
-                               AND m2.id IN ({placeholders})
-                               AND m1.embedding IS NOT NULL
-                               AND m2.embedding IS NOT NULL""",
-                        *all_merge_ids,
-                    )
-                    similarity_map = {
-                        (r["id1"], r["id2"]): float(r["similarity"]) for r in sim_rows
-                    }
-
-        for action in list(actions):
-            if action.action != "merge":
-                continue
-            if scope == "low-priority":
-                action.skip_llm_merge = True
-            elif scope == "duplicates":
-                ids = action.memory_ids
-                min_sim = min(
-                    (similarity_map.get((min(a, b), max(a, b)), 0.0)
-                     for a in ids for b in ids if a != b),
-                    default=0.0,
-                )
-                action.similarity = min_sim
-                if min_sim < 0.4:
-                    # Too dissimilar — likely a false positive from the LLM
-                    logger.info("Dropping merge %s — similarity %.3f below floor", ids, min_sim)
-                    actions.remove(action)
-                elif min_sim >= 0.92:
-                    action.skip_llm_merge = True
-
-        if not params.dry_run:
-            protected_canonical_entities += await _execute_refine_actions(actions)
-
-        executed_actions = [
-            RefineAction(
-                action=a.action,
-                memory_ids=a.memory_ids,
-                reason=a.reason,
-                executed=not params.dry_run and bool(a.memory_ids),
-                similarity=a.similarity,
-                skip_llm_merge=a.skip_llm_merge,
-            )
-            for a in actions
-            if a.memory_ids  # drop actions with empty IDs (skipped or malformed)
-        ]
-
-        return RefineResult(
-            analyzed=len(candidates),
-            actions=executed_actions,
-            summary=(
-                f"Analyzed {len(candidates)} memories, suggested {len(actions)} actions"
-                f", skipped {protected_canonical_entities} protected canonical entities"
-                f"{' (dry run)' if params.dry_run else ''}"
-            ),
-            protected_canonical_entities=protected_canonical_entities,
-        )
-
-    async def triage_memories(self, params: TriageParams) -> TriageResult:
-        """Classify memories and persist conflict-safe lifecycle proposals."""
-        from open_brain.data_layer.triage import triage_with_llm
-
-        policy_version = params.policy_version
-        if not policy_version.strip():
-            raise ValueError("policy_version must not be empty")
-        pool = await get_pool()
-        limit = params.limit or 50
-        scope = params.scope or "recent"
-        reservation_token = str(uuid.uuid4())
-
-        # The policy-specific ledger makes every classification terminal for this
-        # policy version, including keep. A future policy version can deliberately
-        # reconsider the same memory without mutating its knowledge lifecycle.
-        _lifecycle_filter = _compact_lifecycle_filter
-        _unstaged_filter = """
-            AND NOT EXISTS (
-                SELECT 1
-                FROM memory_lifecycle_actions
-                WHERE memory_lifecycle_actions.memory_id = memories.id
-                  AND memory_lifecycle_actions.policy_version = $1
-                  AND memory_lifecycle_actions.state != 'failed'
-            )
-        """
-        candidate_ledger_filter = "" if params.dry_run else _unstaged_filter
-        ledger_args = () if params.dry_run else (policy_version,)
-        first_scope_param = len(ledger_args) + 1
-
-        async def _fetch_candidates(conn: asyncpg.Connection) -> list[asyncpg.Record]:
-            if scope.startswith("project:"):
-                project = scope[8:]
-                index_id = await self._resolve_index_id(conn, project)
-                return await conn.fetch(
-                    f"SELECT * FROM memories WHERE index_id = ${first_scope_param} {_lifecycle_filter} {candidate_ledger_filter} ORDER BY created_at DESC LIMIT ${first_scope_param + 1}",
-                    *ledger_args,
-                    self._scope_index_id(index_id),
-                    limit,
-                )
-            if scope.startswith("type:"):
-                mem_type = scope[5:]
-                return await conn.fetch(
-                    f"SELECT * FROM memories WHERE type = ${first_scope_param} {_lifecycle_filter} {candidate_ledger_filter} ORDER BY created_at DESC LIMIT ${first_scope_param + 1}",
-                    *ledger_args,
-                    mem_type,
-                    limit,
-                )
-            if scope == "low-priority":
-                return await conn.fetch(
-                    f"SELECT * FROM memories WHERE priority < 0.2 AND importance NOT IN ('critical', 'high') {_lifecycle_filter} {candidate_ledger_filter} ORDER BY priority ASC LIMIT ${first_scope_param}",
-                    *ledger_args,
-                    limit,
-                )
-            if scope.startswith("session_ref:"):
-                prefix = scope[len("session_ref:"):]
-                return await conn.fetch(
-                    f"SELECT * FROM memories WHERE session_ref LIKE ${first_scope_param} {_lifecycle_filter} {candidate_ledger_filter} ORDER BY created_at DESC LIMIT ${first_scope_param + 1}",
-                    *ledger_args,
-                    prefix + "%",
-                    limit,
-                )
-            return await conn.fetch(
-                f"SELECT * FROM memories WHERE 1=1 {_lifecycle_filter} {candidate_ledger_filter} ORDER BY created_at DESC LIMIT ${first_scope_param}",
-                *ledger_args,
-                limit,
-            )
-
-        async with pool.acquire() as conn:
-            if params.dry_run:
-                rows = await _fetch_candidates(conn)
-            else:
-                async with conn.transaction():
-                    await conn.fetchval(
-                        "SELECT pg_advisory_xact_lock(hashtext($1))",
-                        f"open-brain:lifecycle:{policy_version}",
-                    )
-                    await conn.execute(
-                        """
-                        DELETE FROM memory_lifecycle_actions
-                        WHERE policy_version = $1
-                          AND state = 'classifying'
-                          AND updated_at < NOW() - INTERVAL '1 hour'
-                        """,
-                        policy_version,
-                    )
-                    selected_rows = await _fetch_candidates(conn)
-                    rows = []
-                    for selected_row in selected_rows:
-                        reservation = await conn.fetchrow(
-                            """
-                            INSERT INTO memory_lifecycle_actions (
-                                memory_id,
-                                policy_version,
-                                state,
-                                reservation_token
-                            ) VALUES ($1, $2, 'classifying', $3)
-                            ON CONFLICT (memory_id, policy_version) DO UPDATE
-                            SET action = NULL,
-                                reason = NULL,
-                                state = 'classifying',
-                                reservation_token = EXCLUDED.reservation_token,
-                                resolution_note = NULL,
-                                updated_at = NOW()
-                            WHERE memory_lifecycle_actions.state = 'failed'
-                            RETURNING id
-                            """,
-                            selected_row["id"],
-                            policy_version,
-                            reservation_token,
-                        )
-                        if reservation is not None:
-                            rows.append(selected_row)
-
-            candidates = [_row_to_memory(row) for row in rows]
-
-        reserved_memory_ids = (
-            [candidate.id for candidate in candidates] if not params.dry_run else []
-        )
-
-        async def _fail_owned_reservations(memory_ids: list[int]) -> None:
-            if not memory_ids:
-                return
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    UPDATE memory_lifecycle_actions
-                    SET state = 'failed',
-                        reason = 'Lifecycle classification did not complete',
-                        reservation_token = NULL,
-                        updated_at = NOW()
-                    WHERE memory_id = ANY($1::int[])
-                      AND policy_version = $2
-                      AND state = 'classifying'
-                      AND reservation_token = $3
-                    """,
-                    memory_ids,
-                    policy_version,
-                    reservation_token,
-                )
-
-        if not candidates:
-            return TriageResult(
-                analyzed=0,
-                actions=[],
-                summary=f"No candidates found for policy {policy_version}",
-            )
-
-        failed_count = 0
-        try:
-            actions = await triage_with_llm(candidates)
-
-            if not params.dry_run:
-                staged_actions = []
-                returned_memory_ids = {action.memory_id for action in actions}
-                missing_memory_ids = [
-                    memory_id
-                    for memory_id in reserved_memory_ids
-                    if memory_id not in returned_memory_ids
-                ]
-                async with pool.acquire() as conn:
-                    for action in actions:
-                        reason = (
-                            action.reason
-                            if isinstance(action.reason, str)
-                            else "" if action.reason is None else str(action.reason)
-                        )
-                        row = await conn.fetchrow(
-                            """
-                            UPDATE memory_lifecycle_actions
-                            SET action = $3,
-                                reason = $4,
-                                state = 'staged',
-                                reservation_token = NULL,
-                                updated_at = NOW()
-                            WHERE memory_id = $1
-                              AND policy_version = $2
-                              AND state = 'classifying'
-                              AND reservation_token = $5
-                            RETURNING id
-                            """,
-                            action.memory_id,
-                            policy_version,
-                            action.action,
-                            reason,
-                            reservation_token,
-                        )
-                        if row is None:
-                            continue
-                        action.reason = reason
-                        action.lifecycle_action_id = row["id"]
-                        action.policy_version = policy_version
-                        action.state = "staged"
-                        staged_actions.append(action)
-                await _fail_owned_reservations(missing_memory_ids)
-                failed_count = len(missing_memory_ids)
-                actions = staged_actions
-        except Exception:
-            await _fail_owned_reservations(reserved_memory_ids)
-            raise
-
-        action_counts: dict[str, int] = {}
-        for a in actions:
-            action_counts[a.action] = action_counts.get(a.action, 0) + 1
-
-        summary_parts = [f"{count} {act}" for act, count in sorted(action_counts.items())]
-        if params.dry_run:
-            summary = (
-                f"Proposed {len(actions)} actions for {len(candidates)} memories: "
-                f"{', '.join(summary_parts)} (dry run; policy {policy_version})"
-            )
-        else:
-            summary = (
-                f"Staged {len(actions)} actions from {len(candidates)} analyzed memories: "
-                f"{', '.join(summary_parts)} (policy {policy_version}; "
-                f"{failed_count} incomplete classifications failed)"
-            )
-
-        return TriageResult(analyzed=len(candidates), actions=actions, summary=summary)
 
     async def list_lifecycle_actions(
         self, params: LifecycleActionQueryParams
@@ -3507,207 +3042,6 @@ class PostgresDataLayer:
         )
         return MaterializeResult(processed=len(results), results=results, summary=summary)
 
-    async def compact_memories(self, params: CompactParams) -> CompactResult:
-        """Cluster and hard-delete near-duplicate memories using pgvector cosine similarity."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            # Step 1: Fetch memories for scope
-            scope = params.scope
-            protected_canonical_entities = 0
-            if scope is None:
-                protected_canonical_entities = _coerce_count(
-                    await conn.fetchval(
-                        f"""SELECT COUNT(*) FROM memories
-                            WHERE 1=1 {_active_lifecycle_filter}
-                              AND {canonical_entity_select_predicate()}"""
-                    )
-                )
-                mem_rows = await conn.fetch(
-                    f"SELECT * FROM memories WHERE 1=1 {_compact_lifecycle_filter}",
-                )
-            elif scope.startswith("project:"):
-                project = scope[8:]
-                # Read-only lookup — do NOT auto-create missing indexes
-                # (would be a side effect of dry_run=True, and `index_id or 1`
-                # fallback would silently target a different project)
-                index_row = await conn.fetchrow(
-                    "SELECT id FROM memory_indexes WHERE name = $1", project
-                )
-                if index_row is None:
-                    # Project doesn't exist → no memories to compact
-                    return CompactResult(
-                        clusters_found=0,
-                        memories_deleted=0,
-                        memories_kept=[],
-                        deleted_ids=[],
-                        strategy_used=params.strategy,
-                        plan=[],
-                        protected_canonical_entities=0,
-                    )
-                index_id = index_row["id"]
-                protected_canonical_entities = _coerce_count(
-                    await conn.fetchval(
-                        f"""SELECT COUNT(*) FROM memories
-                            WHERE index_id = $1 {_active_lifecycle_filter}
-                              AND {canonical_entity_select_predicate()}""",
-                        index_id,
-                    )
-                )
-                mem_rows = await conn.fetch(
-                    f"SELECT * FROM memories WHERE index_id = $1 {_compact_lifecycle_filter}",
-                    index_id,
-                )
-            elif scope.startswith("type:"):
-                mem_type = scope[5:]
-                protected_canonical_entities = _coerce_count(
-                    await conn.fetchval(
-                        f"""SELECT COUNT(*) FROM memories
-                            WHERE type = $1 {_active_lifecycle_filter}
-                              AND {canonical_entity_select_predicate()}""",
-                        mem_type,
-                    )
-                )
-                mem_rows = await conn.fetch(
-                    f"SELECT * FROM memories WHERE type = $1 {_compact_lifecycle_filter}",
-                    mem_type,
-                )
-            else:
-                raise ValueError(
-                    f"Unknown scope format: {scope!r}. "
-                    "Expected None, 'project:<name>', or 'type:<name>'"
-                )
-
-            protected_rows = [row for row in mem_rows if _row_is_protected_canonical_entity(row)]
-            if protected_rows:
-                protected_canonical_entities = max(
-                    protected_canonical_entities,
-                    len(protected_rows),
-                )
-                mem_rows = [
-                    row for row in mem_rows if not _row_is_protected_canonical_entity(row)
-                ]
-
-            # Step 2: If fewer than 2 memories → return early
-            # (A single existing memory is still retained — report it in memories_kept.)
-            if len(mem_rows) < 2:
-                existing_ids = [row["id"] for row in mem_rows]
-                return CompactResult(
-                    clusters_found=0,
-                    memories_deleted=0,
-                    memories_kept=existing_ids,
-                    deleted_ids=[],
-                    strategy_used=params.strategy,
-                    plan=[],
-                    protected_canonical_entities=protected_canonical_entities,
-                )
-
-            # Build rows dict for strategy selection
-            rows_by_id: dict[int, Any] = {row["id"]: row for row in mem_rows}
-            all_ids = list(rows_by_id.keys())
-
-            if scope is None and len(all_ids) > 500:
-                logger.warning(
-                    "compact_memories: scope=None fetched %d memories — "
-                    "pairwise similarity query may be slow",
-                    len(all_ids),
-                )
-
-            # Step 3: Fetch all-pairs cosine similarity via pgvector
-            sim_rows = await conn.fetch(
-                """SELECT m1.id AS id1, m2.id AS id2,
-                          1 - (m1.embedding <=> m2.embedding) AS similarity
-                   FROM memories m1 JOIN memories m2 ON m1.id < m2.id
-                   WHERE m1.id = ANY($1::int[]) AND m2.id = ANY($1::int[])
-                     AND m1.embedding IS NOT NULL AND m2.embedding IS NOT NULL
-                     AND 1 - (m1.embedding <=> m2.embedding) >= $2""",
-                all_ids,
-                params.threshold,
-            )
-
-            # Step 4: Build edge list and run pure-Python union-find
-            edges = [(row["id1"], row["id2"]) for row in sim_rows]
-            clusters = _build_clusters(all_ids, edges)
-
-            # Step 5: Per cluster >= 2 members, choose Canonical via strategy
-            plan: list[ClusterPlan] = []
-            all_to_delete: list[int] = []
-            for cluster_id, members in enumerate(clusters):
-                canonical = _select_canonical(members, rows_by_id, params.strategy)
-                to_delete = [m for m in members if m != canonical]
-                plan.append(ClusterPlan(
-                    cluster_id=cluster_id,
-                    members=members,
-                    canonical_id=canonical,
-                    to_delete=to_delete,
-                ))
-                all_to_delete.extend(to_delete)
-
-            # Memories kept = all_ids minus to_delete
-            deleted_set = set(all_to_delete)
-            memories_kept = [i for i in all_ids if i not in deleted_set]
-
-            # Step 6: dry_run=True → return plan without deleting
-            if params.dry_run or not all_to_delete:
-                return CompactResult(
-                    clusters_found=len(clusters),
-                    memories_deleted=0,
-                    memories_kept=memories_kept,
-                    deleted_ids=all_to_delete,
-                    strategy_used=params.strategy,
-                    plan=plan,
-                    protected_canonical_entities=protected_canonical_entities,
-                )
-
-            # Step 7: dry_run=False → repoint relationships, then DELETE non-survivor IDs.
-            # Schema does NOT use ON DELETE CASCADE, so we must delete
-            # dependent usage rows first to avoid dangling references.
-            survivor_by_loser = {
-                loser: planned.canonical_id
-                for planned in plan
-                for loser in planned.to_delete
-            }
-
-            # Re-check canonical protection immediately before the destructive
-            # repoint / usage-log / delete steps. A memory promoted to a
-            # protected canonical entity between planning (Step 5) and here must
-            # not have its relationships repointed or usage logs deleted; the
-            # final guarded DELETE is still the last line of defense.
-            planned_delete = all_to_delete
-            all_to_delete = await _filter_out_newly_canonical(conn, all_to_delete)
-            newly_protected = len(planned_delete) - len(all_to_delete)
-            if newly_protected:
-                protected_canonical_entities += newly_protected
-                delete_set = set(all_to_delete)
-                survivor_by_loser = {
-                    loser: survivor
-                    for loser, survivor in survivor_by_loser.items()
-                    if loser in delete_set
-                }
-                memories_kept = [i for i in all_ids if i not in delete_set]
-
-            for loser_id in all_to_delete:
-                await _repoint_relationships(conn, loser_id, survivor_by_loser[loser_id])
-
-            await conn.execute(
-                "DELETE FROM memory_usage_log WHERE memory_id = ANY($1::int[])",
-                all_to_delete,
-            )
-            result = await conn.execute(
-                f"DELETE FROM memories WHERE id = ANY($1::int[]) {_canonical_entity_protection_filter()}",
-                all_to_delete,
-            )
-            count = int(result.split()[-1])
-
-            return CompactResult(
-                clusters_found=len(clusters),
-                memories_deleted=count,
-                memories_kept=memories_kept,
-                deleted_ids=all_to_delete,
-                strategy_used=params.strategy,
-                plan=plan,
-                protected_canonical_entities=protected_canonical_entities,
-            )
-
     async def get_wake_up_memories(self, limit: int = 500, project: str | None = None) -> list[Memory]:
         """Fetch memories with project_name for wake-up pack construction.
 
@@ -3722,10 +3056,11 @@ class PostgresDataLayer:
         pool = await get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT m.*, mi.name AS project_name
+                f"""SELECT m.*, mi.name AS project_name
                    FROM memories m
                    LEFT JOIN memory_indexes mi ON mi.id = m.index_id
                    WHERE ($2::text IS NULL OR mi.name = $2)
+                     AND {active_retrieval_predicate("m")}
                    ORDER BY m.updated_at DESC
                    LIMIT $1""",
                 limit,
@@ -4270,250 +3605,3 @@ class PostgresDataLayer:
         return DeleteByRunIdResult(memories=mem_count, relationships=rel_count)
 
 
-_DESTRUCTIVE_REFINE_ACTIONS = {"merge", "demote", "delete"}
-
-
-def _filter_refine_action_protected_ids(
-    action: RefineAction,
-    protected_ids: set[int],
-) -> int:
-    """Remove protected IDs from destructive refine actions."""
-    if action.action not in _DESTRUCTIVE_REFINE_ACTIONS or not protected_ids:
-        return 0
-
-    original_ids = list(action.memory_ids)
-    action.memory_ids = [mid for mid in action.memory_ids if mid not in protected_ids]
-    if action.action == "merge" and len(action.memory_ids) < 2:
-        action.memory_ids = []
-    return sum(1 for mid in original_ids if mid in protected_ids)
-
-
-def _filter_protected_refine_actions(
-    actions: list[RefineAction],
-    memories_by_id: dict[int, Memory],
-) -> int:
-    """Filter protected canonical entities from planned refine actions."""
-    protected_ids = {
-        memory_id
-        for memory_id, memory in memories_by_id.items()
-        if is_canonical_entity(memory)
-    }
-    return sum(
-        _filter_refine_action_protected_ids(action, protected_ids)
-        for action in actions
-    )
-
-
-async def _fetch_protected_canonical_ids(
-    conn: asyncpg.Connection,
-    memory_ids: list[int],
-) -> set[int]:
-    """Fetch protected canonical IDs from the database for mutation-site checks."""
-    if not memory_ids:
-        return set()
-    rows = await conn.fetch(
-        f"SELECT id FROM memories WHERE id = ANY($1::int[]) AND {canonical_entity_select_predicate()}",
-        memory_ids,
-    )
-    return {int(row["id"]) for row in rows}
-
-
-async def _filter_refine_action_at_mutation_site(
-    conn: asyncpg.Connection,
-    action: RefineAction,
-) -> int:
-    """Re-check and filter protected IDs immediately before a refine mutation."""
-    if action.action not in _DESTRUCTIVE_REFINE_ACTIONS:
-        return 0
-    protected_ids = await _fetch_protected_canonical_ids(conn, action.memory_ids)
-    skipped = _filter_refine_action_protected_ids(action, protected_ids)
-    if skipped:
-        logger.info(
-            "Skipping %d protected canonical entities for refine action %s",
-            skipped,
-            action.action,
-        )
-    return skipped
-
-
-async def _execute_refine_actions(actions: list[RefineAction]) -> int:
-    """Execute refinement actions, parallelizing independent ones.
-
-    Groups actions into waves: actions within a wave have no overlapping memory IDs
-    and can run concurrently. Actions with ID conflicts run in subsequent waves.
-    """
-    pool = await get_pool()
-    deleted_ids: set[int] = set()
-    protected_skipped = 0
-
-    # First pass: filter out actions with already-deleted IDs
-    valid_actions: list[RefineAction] = []
-    for action in actions:
-        remaining = [mid for mid in action.memory_ids if mid not in deleted_ids]
-        if not remaining or (action.action == "merge" and len(remaining) < 2):
-            logger.info("Skipping %s on %s — IDs already deleted", action.action, action.memory_ids)
-            action.memory_ids = []
-            continue
-        action.memory_ids = remaining
-        valid_actions.append(action)
-        # Pre-compute which IDs will be deleted to avoid conflicts
-        if action.action == "merge":
-            deleted_ids.update(action.memory_ids[1:])
-        elif action.action == "delete":
-            deleted_ids.update(action.memory_ids)
-
-    # Build waves of non-overlapping actions for parallel execution
-    waves: list[list[RefineAction]] = []
-
-    for action in valid_actions:
-        action_ids = set(action.memory_ids)
-        # Try to fit into an existing wave
-        placed = False
-        for wave in waves:
-            wave_ids = {mid for a in wave for mid in a.memory_ids}
-            if not action_ids & wave_ids:
-                wave.append(action)
-                placed = True
-                break
-        if not placed:
-            waves.append([action])
-
-    # Execute waves: actions within a wave run in parallel
-    for wave_idx, wave in enumerate(waves):
-        logger.info("Executing wave %d/%d (%d actions)", wave_idx + 1, len(waves), len(wave))
-        if len(wave) == 1:
-            async with pool.acquire() as conn:
-                protected_skipped += await _execute_refine_action(conn, wave[0])
-        else:
-            async def _run_action(act: RefineAction) -> int:
-                async with pool.acquire() as conn:
-                    return await _execute_refine_action(conn, act)
-
-            protected_skipped += sum(await asyncio.gather(*[_run_action(a) for a in wave]))
-
-    return protected_skipped
-
-
-async def _execute_refine_action(conn: asyncpg.Connection, action: RefineAction) -> int:
-    """Execute a single refinement action against the database."""
-    protected_skipped = await _filter_refine_action_at_mutation_site(conn, action)
-    if not action.memory_ids or (action.action == "merge" and len(action.memory_ids) < 2):
-        return protected_skipped
-
-    match action.action:
-        case "merge":
-            keep_id = action.memory_ids[0]
-            ids_to_remove = action.memory_ids[1:]
-            if not ids_to_remove:
-                return protected_skipped
-
-            merged: dict[str, str] = {}
-
-            if not action.skip_llm_merge:
-                from open_brain.data_layer.refine import merge_memories_with_llm
-
-                # Fetch full memories for LLM merge
-                all_ids = action.memory_ids
-                placeholders = ", ".join(f"${i+1}" for i in range(len(all_ids)))
-                rows = await conn.fetch(
-                    f"SELECT * FROM memories WHERE id IN ({placeholders})", *all_ids
-                )
-                memories = [_row_to_memory(r) for r in rows]
-
-                try:
-                    merged = await merge_memories_with_llm(memories)
-                except Exception as err:
-                    logger.warning("LLM merge failed (%s), keeping original", err)
-                    merged = {}
-            else:
-                logger.info(
-                    "Skipping LLM merge for IDs %s (similarity=%.3f)",
-                    action.memory_ids,
-                    action.similarity or 0.0,
-                )
-
-            # Update the kept memory with merged content and re-embed
-            if merged:
-                await conn.execute(
-                    """UPDATE memories SET
-                        type = COALESCE($2, type),
-                        title = COALESCE($3, title),
-                        subtitle = COALESCE($4, subtitle),
-                        narrative = COALESCE($5, narrative),
-                        content = COALESCE($6, content),
-                        updated_at = now()
-                      WHERE id = $1""",
-                    keep_id,
-                    merged.get("type"),
-                    merged.get("title"),
-                    merged.get("subtitle"),
-                    merged.get("narrative"),
-                    merged.get("content"),
-                )
-
-                # Re-embed with updated content
-                text_to_embed = ": ".join(
-                    part for part in [
-                        merged.get("title"),
-                        merged.get("subtitle"),
-                        merged.get("narrative"),
-                        merged.get("content"),
-                    ] if part
-                )
-                if text_to_embed:
-                    try:
-                        embedding = await embed(text_to_embed)
-                        pg_vec = to_pg_vector(embedding)
-                        await conn.execute(
-                            "UPDATE memories SET embedding = $1 WHERE id = $2",
-                            pg_vec, keep_id,
-                        )
-                    except Exception as err:
-                        logger.warning("Re-embedding failed for %d: %s", keep_id, err)
-
-            # Re-check canonical protection immediately before repoint/delete.
-            # The mutation-site filter ran at function entry, but the LLM merge
-            # and re-embed above open a window in which a loser could be promoted
-            # to a protected canonical entity; drop any such id so its
-            # relationships are not silently disconnected. The guarded DELETE
-            # below remains the last line of defense.
-            before_recheck = ids_to_remove
-            ids_to_remove = await _filter_out_newly_canonical(conn, ids_to_remove)
-            protected_skipped += len(before_recheck) - len(ids_to_remove)
-
-            # Repoint relationships, then delete the duplicates.
-            for remove_id in ids_to_remove:
-                await _repoint_relationships(conn, remove_id, keep_id)
-            await conn.execute(
-                f"DELETE FROM memories WHERE id = ANY($1::int[]) {_canonical_entity_protection_filter()}",
-                ids_to_remove,
-            )
-            logger.info(
-                "Merged: updated %d%s, deleted %s",
-                keep_id,
-                " (LLM-combined)" if merged else " (kept original)",
-                ", ".join(str(i) for i in ids_to_remove),
-            )
-        case "promote":
-            for mid in action.memory_ids:
-                await conn.execute(
-                    """UPDATE memories SET
-                        stability = CASE stability WHEN 'tentative' THEN 'stable' WHEN 'stable' THEN 'canonical' ELSE stability END,
-                        updated_at = now()
-                      WHERE id = $1""",
-                    mid,
-                )
-        case "demote":
-            await conn.execute(
-                f"""UPDATE memories
-                    SET priority = GREATEST(priority - 0.1, 0.05),
-                        updated_at = now()
-                    WHERE id = ANY($1::int[]) {_canonical_entity_protection_filter()}""",
-                action.memory_ids,
-            )
-        case "delete":
-            await conn.execute(
-                f"DELETE FROM memories WHERE id = ANY($1::int[]) {_canonical_entity_protection_filter()}",
-                action.memory_ids,
-            )
-    return protected_skipped

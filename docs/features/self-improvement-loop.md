@@ -1,5 +1,8 @@
 # Self-Improvement Loop
 
+> **Retired in cognovis/open-brain#37.** The tools `analyze_briefing_engagement`, `generate_evolution_suggestion`, `log_evolution_approval` and `query_evolution_history` and the `evolution` module were removed; nothing replaces them. The `evolution` scope now gates only `analyze_session_learnings`, `get_session_learning_analysis_run` and `review_session_learning`. The rest of this page is history.
+
+
 Analyzes briefing engagement patterns and automatically proposes one behavior change per week to optimize which briefing types the user finds most valuable.
 
 ## Was

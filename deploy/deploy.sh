@@ -13,11 +13,21 @@ git pull --ff-only
 echo "Disabling old systemd unit (if present)..."
 systemctl disable --now open-brain 2>/dev/null || true
 
-echo "Pulling latest image from GHCR..."
+# Pin the image to the checked-out commit (or an explicit tag argument), never :latest.
+OPEN_BRAIN_IMAGE_TAG="${1:-$(git rev-parse --short=7 HEAD)}"
+export OPEN_BRAIN_IMAGE_TAG
+echo "Pulling image ghcr.io/sussdorff/open-brain:${OPEN_BRAIN_IMAGE_TAG}..."
 docker compose -f docker-compose.service.yml pull
 
 echo "Starting Docker container..."
 docker compose -f docker-compose.service.yml up -d
+
+RUNNING_REVISION=$(docker inspect "$(docker compose -f docker-compose.service.yml ps -q open-brain)" \
+  --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+case "$RUNNING_REVISION" in
+  "$OPEN_BRAIN_IMAGE_TAG"*) echo "Running revision: $RUNNING_REVISION" ;;
+  *) echo "ERROR: running revision '$RUNNING_REVISION' does not match tag '$OPEN_BRAIN_IMAGE_TAG'"; exit 1 ;;
+esac
 
 echo "Waiting for startup..."
 sleep 5

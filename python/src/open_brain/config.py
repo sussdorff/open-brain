@@ -1,5 +1,7 @@
 """Configuration management using pydantic-settings."""
 
+import json
+import re
 from typing import Literal
 
 from pydantic import field_validator
@@ -9,7 +11,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Config(BaseSettings):
     """Application configuration loaded from environment variables."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # hide_input_in_errors: a rejected value (an API key, a password) never appears
+    # in a validation error or the startup log.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", hide_input_in_errors=True
+    )
 
     PORT: int = 8091
     DATABASE_URL: str
@@ -36,8 +42,13 @@ class Config(BaseSettings):
     RERANK_ENABLED: bool = True
     RERANK_MODEL: str = "rerank-2.5"
 
-    # API key auth for hooks and CLI clients (comma-separated list of valid keys)
+    # API key auth for hooks and CLI clients.
+    # API_KEYS: comma-separated opaque legacy keys; writes carry api-key:configured.
+    # NAMED_API_KEYS: a JSON object {"<name>": "<key>"}; writes carry api-key:<name>.
+    # A name is 1-64 of [a-z0-9_-]. Invalid JSON or names stop the server at startup.
+    # See api_key_actors().
     API_KEYS: str = ""
+    NAMED_API_KEYS: str = ""
 
     # Optional override for MacWhisper history directory path.
     # If empty, MacWhisperConnector auto-discovers the path.
@@ -97,6 +108,13 @@ class Config(BaseSettings):
     # Comma-separated provider slugs to prefer, in order (e.g. "deepinfra").
     # Falls back to any other policy-compliant provider when unset/unavailable.
     OPENROUTER_PROVIDER_ORDER: str | None = None
+
+    @field_validator("NAMED_API_KEYS")
+    @classmethod
+    def validate_named_api_keys(cls, v: str) -> str:
+        """Named API keys must parse; the error never echoes a key."""
+        parse_named_api_keys(v)
+        return v
 
     @field_validator("JWT_SECRET")
     @classmethod
@@ -158,3 +176,43 @@ def get_users_map() -> dict[str, str]:
         except Exception as exc:
             logger.error("Failed to load users from %s: %s — falling back to AUTH_USER", users_path, exc)
     return {config.AUTH_USER: config.AUTH_PASSWORD}
+
+
+_API_KEY_NAME = re.compile(r"[a-z0-9_-]{1,64}")
+
+
+def parse_named_api_keys(raw: str) -> dict[str, str]:
+    """Parse NAMED_API_KEYS into name -> key, failing closed without echoing a key."""
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        raise ValueError('NAMED_API_KEYS must be a JSON object {"<name>": "<key>"}') from None
+    if not isinstance(parsed, dict):
+        raise ValueError('NAMED_API_KEYS must be a JSON object {"<name>": "<key>"}')
+    keys_seen: set[str] = set()
+    for name, key in parsed.items():
+        if not _API_KEY_NAME.fullmatch(name):
+            raise ValueError("NAMED_API_KEYS names must be 1-64 characters of [a-z0-9_-]")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"NAMED_API_KEYS entry {name} needs a non-blank string key")
+        if key in keys_seen:
+            raise ValueError(f"NAMED_API_KEYS entry {name} repeats a key another name uses")
+        keys_seen.add(key)
+    return parsed
+
+
+def api_key_actors(api_keys: str, named_api_keys: str = "") -> dict[str, str]:
+    """Map each configured API key to the logical actor its writes carry.
+
+    ``API_KEYS`` entries are opaque and keep the shared ``api-key:configured``;
+    ``NAMED_API_KEYS`` entries carry ``api-key:<name>`` and win for a key listed in
+    both. The actor never derives from the key.
+    """
+    actors = {
+        key.strip(): "api-key:configured" for key in api_keys.split(",") if key.strip()
+    }
+    for name, key in parse_named_api_keys(named_api_keys).items():
+        actors[key] = f"api-key:{name}"
+    return actors

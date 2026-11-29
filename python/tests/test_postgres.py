@@ -12,16 +12,15 @@ import pytest
 
 from open_brain.data_layer.interface import (
     Memory,
-    RefineParams,
     SaveMemoryParams,
     SearchParams,
     TimelineParams,
     UpdateMemoryParams,
 )
-from open_brain.data_layer.postgres import PostgresDataLayer, _execute_refine_action, _row_to_memory
-from open_brain.data_layer.interface import RefineAction
-
-
+from open_brain.data_layer.postgres import (
+    PostgresDataLayer,
+    _row_to_memory,
+)
 ORIGIN_PROVENANCE = {
     "producer": "session-close",
     "source_ref": "agent-session:codex:session-123",
@@ -1174,12 +1173,11 @@ class TestPostgresIngestStatus:
             ])
 
         assert result == {"a" * 64: 42}
-        query, hashes, index_id, window_days = conn.fetch.call_args[0]
+        query, hashes, index_id = conn.fetch.call_args[0]
         assert "metadata->>'content_hash' = ANY($1::text[])" in query
-        assert "created_at > NOW() - ($3 * INTERVAL '1 day')" in query
+        assert "INTERVAL" not in query
         assert hashes == ["a" * 64, "b" * 64]
         assert index_id == 1
-        assert window_days == 30
 
     @pytest.mark.asyncio
     async def test_memory_ids_by_content_hashes_empty_skips_db(self, dl):
@@ -1215,156 +1213,6 @@ class TestPostgresGetContext:
                 result = await dl.get_context(limit=5)
 
         assert "sessions" in result
-
-
-class TestPostgresRefineMemories:
-    @pytest.fixture
-    def dl(self):
-        return PostgresDataLayer()
-
-    @pytest.mark.asyncio
-    async def test_refine_recent_scope(self, dl):
-        memory_row = _make_row()
-        conn = AsyncMock()
-        conn.fetch.return_value = [memory_row]
-        pool = _make_pool(conn)
-
-        with (
-            patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool),
-            patch("open_brain.data_layer.postgres.analyze_with_llm", new_callable=AsyncMock) as mock_llm,
-        ):
-            mock_llm.return_value = []
-            result = await dl.refine_memories(RefineParams(scope="recent"))
-
-        assert result.analyzed == 1
-        assert result.actions == []
-
-    @pytest.mark.asyncio
-    async def test_refine_empty_candidates(self, dl):
-        conn = AsyncMock()
-        conn.fetch.return_value = []
-        pool = _make_pool(conn)
-
-        with patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool):
-            result = await dl.refine_memories(RefineParams())
-
-        assert result.analyzed == 0
-        assert result.summary == "No candidates found"
-
-    @pytest.mark.asyncio
-    async def test_refine_dry_run_does_not_execute(self, dl):
-        memory_row = _make_row()
-        conn = AsyncMock()
-        conn.fetch.return_value = [memory_row]
-        pool = _make_pool(conn)
-
-        merge_action = RefineAction(action="merge", memory_ids=[1, 2], reason="dup", executed=False)
-
-        with (
-            patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool),
-            patch("open_brain.data_layer.postgres.analyze_with_llm", new_callable=AsyncMock, return_value=[merge_action]),
-        ):
-            result = await dl.refine_memories(RefineParams(dry_run=True))
-
-        assert result.actions[0].executed is False
-        assert "dry run" in result.summary
-
-    @pytest.mark.asyncio
-    async def test_refine_low_priority_scope(self, dl):
-        conn = AsyncMock()
-        conn.fetch.return_value = [_make_row()]
-        pool = _make_pool(conn)
-
-        with (
-            patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool),
-            patch("open_brain.data_layer.postgres.analyze_with_llm", new_callable=AsyncMock, return_value=[]),
-        ):
-            result = await dl.refine_memories(RefineParams(scope="low-priority"))
-
-        assert result.analyzed == 1
-
-    @pytest.mark.asyncio
-    async def test_refine_duplicates_scope(self, dl):
-        conn = AsyncMock()
-        conn.fetch.return_value = []
-        pool = _make_pool(conn)
-
-        with patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool):
-            result = await dl.refine_memories(RefineParams(scope="duplicates"))
-
-        assert result.analyzed == 0
-
-    @pytest.mark.asyncio
-    async def test_refine_project_scope(self, dl):
-        conn = AsyncMock()
-        # resolve_index_id call + fetch
-        conn.fetchrow.return_value = {"id": 1}
-        conn.fetch.return_value = []
-        pool = _make_pool(conn)
-
-        with patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool):
-            result = await dl.refine_memories(RefineParams(scope="project:myproject"))
-
-        assert result.analyzed == 0
-
-
-class TestExecuteRefineAction:
-    @pytest.mark.asyncio
-    async def test_merge_deletes_all_but_first(self):
-        conn = AsyncMock()
-        # 1st fetch: mutation-site protected check -> none protected.
-        # 2nd fetch: pre-repoint re-check -> ids 2 and 3 are still safe.
-        conn.fetch = AsyncMock(
-            side_effect=[[], [_make_row({"id": 2}), _make_row({"id": 3})]]
-        )
-        action = RefineAction(
-            action="merge",
-            memory_ids=[1, 2, 3],
-            reason="dup",
-            executed=False,
-            skip_llm_merge=True,
-        )
-        skipped = await _execute_refine_action(conn, action)
-
-        assert skipped == 0
-        sql_calls = [call.args[0] for call in conn.execute.call_args_list]
-        assert any("UPDATE memory_relationships" in sql for sql in sql_calls)
-        assert "DELETE FROM memories" in sql_calls[-1]
-        assert conn.execute.call_args_list[-1].args[1] == [2, 3]
-
-    @pytest.mark.asyncio
-    async def test_merge_single_id_no_delete(self):
-        conn = AsyncMock()
-        action = RefineAction(action="merge", memory_ids=[1], reason="dup", executed=False)
-        await _execute_refine_action(conn, action)
-        # No delete needed
-        conn.execute.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_promote_updates_stability(self):
-        conn = AsyncMock()
-        action = RefineAction(action="promote", memory_ids=[5, 6], reason="high quality", executed=False)
-        await _execute_refine_action(conn, action)
-        # Called once per ID
-        assert conn.execute.call_count == 2
-
-    @pytest.mark.asyncio
-    async def test_demote_updates_priority(self):
-        conn = AsyncMock()
-        action = RefineAction(action="demote", memory_ids=[3, 4], reason="low quality", executed=False)
-        await _execute_refine_action(conn, action)
-        conn.execute.assert_called_once()
-        call_args = conn.execute.call_args[0]
-        assert "priority" in call_args[0]
-
-    @pytest.mark.asyncio
-    async def test_delete_removes_memories(self):
-        conn = AsyncMock()
-        action = RefineAction(action="delete", memory_ids=[7, 8], reason="obsolete", executed=False)
-        await _execute_refine_action(conn, action)
-        conn.execute.assert_called_once()
-        call_args = conn.execute.call_args[0]
-        assert "DELETE" in call_args[0]
 
 
 class TestSaveMemoryWithMetadata:
@@ -1888,32 +1736,6 @@ class TestContentHashDedup:
             )
 
         assert result.duplicate_of is None
-        assert result.message == "Memory saved"
-
-    @pytest.mark.asyncio
-    async def test_dedup_aged_out_duplicate_inserts_new(self, dl):
-        """Scenario v7: When dedup query returns None (content older than 30 days), INSERT proceeds."""
-        inserted_row = MagicMock()
-        inserted_row.__getitem__ = lambda self, key: 22 if key == "id" else None
-
-        conn = AsyncMock()
-        conn.fetchrow.side_effect = [
-            None,         # dedup check returns None — simulates 30-day window expired
-            inserted_row, # INSERT INTO memories
-        ]
-        pool = _make_pool(conn)
-
-        with (
-            patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool),
-            patch("open_brain.data_layer.postgres.asyncio") as mock_asyncio,
-        ):
-            mock_asyncio.create_task = MagicMock()
-            result = await dl.save_memory(
-                SaveMemoryParams(text="Python prefers explicit over implicit", provenance={"producer": "test-suite", "source_ref": "test-suite:test_postgres"})
-            )
-
-        assert result.duplicate_of is None
-        assert result.id == 22
         assert result.message == "Memory saved"
 
     @pytest.mark.asyncio

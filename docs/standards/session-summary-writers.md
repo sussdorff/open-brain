@@ -39,7 +39,7 @@ reference and is not required.
 |---|---|---|---|
 | `session-close` | `session-close` | `agent-session:<harness>:<session-id>` | Session Close agent |
 | `session-end-hook` | `session-end-hook` | `agent-session:claude:<session-id>` | `POST /api/session-end` |
-| `transcript-backfill` | `transcript-backfill` | `agent-session:claude:<session-id>` | `regenerate_summaries` |
+| `transcript-backfill` | `transcript-backfill` | `agent-session:claude:<session-id>` | retired in cognovis/open-brain#37 (`regenerate_summaries` removed); existing rows keep this source |
 | `worktree-session-summary` | `worktree-session-summary` | caller session reference, or `worktree-session:<project>:<worktree>:<timestamp>` | `POST /api/worktree-session-summary` |
 | legacy/absent | `session-capture` | `agent-session:claude:<session-id>` | `POST /api/session-capture` |
 

@@ -1,5 +1,8 @@
 # Weekly Briefing
 
+> **Retired in cognovis/open-brain#37.** The `weekly_briefing` tool and its `digest` module were removed; nothing replaces them in the server. Shikigami's `daily-briefing` and `weekly-report` skills build briefings from `search`, `search_by_concept`, `timeline` and `get_observations`. The rest of this page is history.
+
+
 Generates structured summaries of memory activity over time windows, surfacing emerging themes, stale memories, and unresolved action items across all memory types and projects.
 
 ## Was

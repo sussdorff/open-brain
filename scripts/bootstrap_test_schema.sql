@@ -71,9 +71,13 @@ CREATE TABLE IF NOT EXISTS memories (
   last_boost_at TIMESTAMPTZ,
   search_vector TSVECTOR GENERATED ALWAYS AS (
     setweight(to_tsvector('english', COALESCE(title, '')), 'A') ||
+    setweight(to_tsvector('german', COALESCE(title, '')), 'A') ||
     setweight(to_tsvector('english', COALESCE(subtitle, '')), 'B') ||
+    setweight(to_tsvector('german', COALESCE(subtitle, '')), 'B') ||
     setweight(to_tsvector('english', COALESCE(narrative, '')), 'C') ||
-    setweight(to_tsvector('english', COALESCE(content, '')), 'D')
+    setweight(to_tsvector('german', COALESCE(narrative, '')), 'C') ||
+    setweight(to_tsvector('english', COALESCE(content, '')), 'D') ||
+    setweight(to_tsvector('german', COALESCE(content, '')), 'D')
   ) STORED,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
@@ -92,9 +96,13 @@ ALTER TABLE memories ADD COLUMN IF NOT EXISTS last_boost_at TIMESTAMPTZ;
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
   GENERATED ALWAYS AS (
     setweight(to_tsvector('english', COALESCE(title, '')), 'A') ||
+    setweight(to_tsvector('german', COALESCE(title, '')), 'A') ||
     setweight(to_tsvector('english', COALESCE(subtitle, '')), 'B') ||
+    setweight(to_tsvector('german', COALESCE(subtitle, '')), 'B') ||
     setweight(to_tsvector('english', COALESCE(narrative, '')), 'C') ||
-    setweight(to_tsvector('english', COALESCE(content, '')), 'D')
+    setweight(to_tsvector('german', COALESCE(narrative, '')), 'C') ||
+    setweight(to_tsvector('english', COALESCE(content, '')), 'D') ||
+    setweight(to_tsvector('german', COALESCE(content, '')), 'D')
   ) STORED;
 UPDATE memories SET last_decay_at = updated_at WHERE last_decay_at IS NULL;
 
@@ -112,6 +120,9 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding
 CREATE INDEX IF NOT EXISTS idx_memories_content_hash
   ON memories ((metadata->>'content_hash'))
   WHERE metadata->>'content_hash' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_memories_normalized_content_hash
+  ON memories ((metadata->>'normalized_content_hash'))
+  WHERE metadata->>'normalized_content_hash' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_memory_capture_status
   ON memories ((metadata->>'capture_status'));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_session_knowledge_capture_identity
@@ -394,21 +405,16 @@ LANGUAGE sql STABLE AS $fn$
   WITH fts AS (
     SELECT m.id,
            ROW_NUMBER() OVER (
-             ORDER BY ts_rank_cd(m.search_vector, websearch_to_tsquery('english', query_text)) DESC
+             ORDER BY ts_rank_cd(m.search_vector, (websearch_to_tsquery('english', query_text) || websearch_to_tsquery('german', query_text))) DESC
            ) AS rank
     FROM memories m
-    WHERE m.search_vector @@ websearch_to_tsquery('english', query_text)
+    WHERE m.search_vector @@ (websearch_to_tsquery('english', query_text) || websearch_to_tsquery('german', query_text))
       AND (p_index_id IS NULL OR m.index_id = p_index_id)
       AND (p_user_id IS NULL OR m.user_id = p_user_id)
       AND (p_metadata_filter IS NULL OR m.metadata @> p_metadata_filter)
       AND (p_capture_status IS NULL OR m.metadata->>'capture_status' = p_capture_status)
-      AND (
-        p_capture_status IS NOT NULL
-        OR m.metadata->>'status' IS NULL
-        OR m.metadata->>'status' <> 'archived'
-      )
-      AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL
-    ORDER BY ts_rank_cd(m.search_vector, websearch_to_tsquery('english', query_text)) DESC
+      AND ((m.metadata->>'status' IS NULL OR m.metadata->>'status' <> 'archived') AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL AND m.index_id IS DISTINCT FROM (SELECT qi.id FROM memory_indexes qi WHERE qi.name = 'people-quarantine') AND (m.metadata->'contains_pii_hint') IS DISTINCT FROM 'true'::jsonb)
+    ORDER BY ts_rank_cd(m.search_vector, (websearch_to_tsquery('english', query_text) || websearch_to_tsquery('german', query_text))) DESC
     LIMIT match_limit * 2
   ),
   vec AS (
@@ -420,12 +426,7 @@ LANGUAGE sql STABLE AS $fn$
       AND (p_user_id IS NULL OR m.user_id = p_user_id)
       AND (p_metadata_filter IS NULL OR m.metadata @> p_metadata_filter)
       AND (p_capture_status IS NULL OR m.metadata->>'capture_status' = p_capture_status)
-      AND (
-        p_capture_status IS NOT NULL
-        OR m.metadata->>'status' IS NULL
-        OR m.metadata->>'status' <> 'archived'
-      )
-      AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL
+      AND ((m.metadata->>'status' IS NULL OR m.metadata->>'status' <> 'archived') AND m.metadata #>> '{session_knowledge_migration,superseded_by_operation}' IS NULL AND m.index_id IS DISTINCT FROM (SELECT qi.id FROM memory_indexes qi WHERE qi.name = 'people-quarantine') AND (m.metadata->'contains_pii_hint') IS DISTINCT FROM 'true'::jsonb)
     ORDER BY m.embedding <=> query_embedding
     LIMIT match_limit * 2
   ),

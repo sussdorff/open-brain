@@ -1,14 +1,16 @@
 # open-brain — service-only compose file for embedding into existing stacks
 #
-# Image is built in CI (GitHub Actions) and pushed to ghcr.io/sussdorff/open-brain:latest.
-# Deploy: docker compose -f docker-compose.service.yml pull && docker compose -f docker-compose.service.yml up -d
+# Image is built in CI for every main commit and pushed to ghcr.io/sussdorff/open-brain:<short sha>.
+# The tag to run is pinned, never :latest: deploy/deploy.sh sets OPEN_BRAIN_IMAGE_TAG to the
+# short sha of the checked-out commit, so the running image always matches the checkout.
+# Manual deploy: OPEN_BRAIN_IMAGE_TAG=<short sha> docker compose -f docker-compose.service.yml up -d
 #
 # Connects to an existing external Docker network where your Postgres instance lives.
 # Configure the network name below to match your setup.
 
 services:
   open-brain:
-    image: ghcr.io/sussdorff/open-brain:latest
+    image: ghcr.io/sussdorff/open-brain:${OPEN_BRAIN_IMAGE_TAG:?set OPEN_BRAIN_IMAGE_TAG to the image tag (short commit sha) to run}
     env_file:
       - path: .env
         required: true

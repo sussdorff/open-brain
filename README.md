@@ -111,7 +111,7 @@ Edit `.env` — the required fields are:
 | `AUTH_PASSWORD` | Password (min 8 chars) |
 | `JWT_SECRET` | Random secret for signing JWTs — `openssl rand -hex 32` |
 | `VOYAGE_API_KEY` | [Voyage AI](https://www.voyageai.com/) API key |
-| `ANTHROPIC_API_KEY` | Anthropic API key (for memory refinement) |
+| `ANTHROPIC_API_KEY` | Anthropic API key (for metadata extraction) |
 
 ```bash
 # Pull the image and start
@@ -129,7 +129,8 @@ curl http://localhost:8091/health
 git clone https://git.cognovis.de/cognovis/open-brain.git
 cd open-brain
 cp .env.example .env
-# Edit .env, then:
+# Edit .env, then run the image built for the checked-out commit:
+export OPEN_BRAIN_IMAGE_TAG=$(git rev-parse --short=7 HEAD)
 docker compose -f docker-compose.service.yml pull
 docker compose -f docker-compose.service.yml up -d
 ```
@@ -161,7 +162,7 @@ Skip this step for the `ob` CLI and coding harnesses; they use OAuth in the
 following sections. URL tokens remain available for integrations that cannot
 open a browser or maintain an OAuth refresh session.
 
-Use your API key (from `API_KEYS` in `.env`) to issue a URL token for each client:
+Use your API key (from `API_KEYS` or `NAMED_API_KEYS` in `.env`) to issue a URL token for each client:
 
 ```bash
 curl -X POST https://your-server.example.com/token/url \
@@ -300,7 +301,8 @@ All configuration is via environment variables (`.env` file or injected by your 
 | `LLM_MODEL_CAPTURE` | No | — | Optional override for `/api/session-capture` (falls back to `LLM_MODEL`) |
 | `ANTHROPIC_API_KEY` | Cond. | — | Required when `LLM_PROVIDER=anthropic` |
 | `OPENROUTER_API_KEY` | Cond. | — | Required when `LLM_PROVIDER=openrouter` |
-| `API_KEYS` | No | — | Comma-separated API keys for hook/CLI/script access |
+| `API_KEYS` | No | — | Comma-separated opaque API keys for hook/CLI/script access; writes are attributed to `api-key:configured` |
+| `NAMED_API_KEYS` | No | — | JSON object `{"<name>": "<key>"}`; writes are attributed to `api-key:<name>`. Invalid JSON or names stop the server at startup |
 | `PORT` | No | `8091` | Server port |
 | `CLIENTS_FILE` | No | `/app/clients.json` | OAuth client registry path |
 | `MAX_MEMORIES_PER_DAY` | No | `500` | Daily ingestion limit (0 = disabled) |
@@ -326,7 +328,6 @@ search(query)          →  compact index with IDs (~50-100 tokens/result)
 | `get_observations` | Fetch full details for a list of IDs. Records retrieval and updates recall priority by default; pass `track_retrieval=false` for side-effect-free inspection. |
 | `search_by_concept` | Pure vector search — good for "what did I learn about X?" |
 | `get_context` | Recent session summaries — useful at conversation start. |
-| `daily_review` | Date-bounded review for one calendar day: entries, source references, unresolved inbox captures, and counts by type. Base memory scope — no evolution gate. |
 | `stats` | Database statistics: memory count, type taxonomy, DB size, embedding token usage, estimated API cost. |
 
 ### Memory Writing
@@ -336,26 +337,23 @@ search(query)          →  compact index with IDs (~50-100 tokens/result)
 | `save_memory` | Store an observation. `text` + `project` required. Auto-embeds async. **Capture Router** applies domain templates and extracts structured fields concurrently. |
 | `update_memory` | Update fields on an existing memory. Re-embeds if content changes. |
 | `set_capture_status` | Transition a capture's inbox state (`inbox` / `processed` / `dismissed`). Knowledge-lifecycle `metadata.status` is unchanged unless `lifecycle_status` is explicitly passed. |
-| `refine_memories` | Automatic consolidation: dedup, merge, priority adjustment. |
-| `triage_memories` | Human-in-the-loop classification into lifecycle actions. |
-| `materialize_memories` | Execute triage actions (promote to docs, create issues, archive). |
+| `materialize_memories` | Execute reviewed lifecycle actions (promote hands off, scaffold, archive); merge is retired. |
 
 ### Self-Improvement Loop
 
 | Tool | Description |
 |---|---|
-| `analyze_briefing_engagement` | Compute response rates by briefing type over the last N days. Shows which briefing types users engage with most. |
-| `generate_evolution_suggestion` | Propose ONE behavior change per 7 days: remove low-engagement briefing types or expand high-engagement ones. Rate-limited and respects 30-day rejection suppression. |
-| `log_evolution_approval` | Record user approval or rejection of a suggestion. Logged rejections suppress re-proposals for 30 days. |
-| `query_evolution_history` | Retrieve past evolution suggestions and approvals — track which briefing types have been adjusted over time. |
+| `analyze_session_learnings` | Cluster recent session learnings into reviewable improvement proposals. |
+| `get_session_learning_analysis_run` | Read one analysis run and its clusters. |
+| `review_session_learning` | Record the review decision for one proposed learning. |
+
+The briefing-engagement and evolution-suggestion tools were retired in cognovis/open-brain#37.
 
 See [docs/features/self-improvement-loop.md](docs/features/self-improvement-loop.md) for the full workflow and examples.
 
 ### Memory Types
 
-`discovery`, `change`, `feature`, `decision`, `bugfix`, `refactor`, `session_summary`, `learning`, `briefing`, `evolution`
-
-New types are allowed when none fit. Check `stats()` to see existing vocabulary.
+`save_memory` and `update_memory` accept only the write taxonomy: the canonical personal-knowledge types (`concept`, `correspondence`, `decision`, `event`, `journal`, `meeting`, `person`, `project`, `prompt`, `resource`) plus `goal`, `curated_content`, `transcript`, `session_event`, `learning` and `session_summary`; aliases such as `idea` or `note` map onto them. Other types are rejected with `invalid_memory_type`. Legacy rows keep their stored types, and backup restore is unaffected.
 
 ## Structured Memory: Capture Router
 
@@ -456,13 +454,14 @@ uv run ob server
 
 ## Deployment
 
-The Docker image is built in CI and published to `ghcr.io/sussdorff/open-brain:latest` on every push to `main`. No build step is required on the server.
+The Docker image is built in CI and published to `ghcr.io/sussdorff/open-brain` on every push to `main`, tagged with the short commit sha (and `latest`). No build step is required on the server. The service-only compose file runs a pinned tag: `deploy/deploy.sh` sets `OPEN_BRAIN_IMAGE_TAG` to the checked-out commit and fails when the running image's revision differs.
 
 ```bash
 # Pull latest image and restart
 docker compose pull && docker compose up -d
 
-# Or service-only
+# Or service-only, pinned to the checked-out commit
+export OPEN_BRAIN_IMAGE_TAG=$(git rev-parse --short=7 HEAD)
 docker compose -f docker-compose.service.yml pull
 docker compose -f docker-compose.service.yml up -d
 ```

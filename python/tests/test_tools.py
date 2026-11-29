@@ -9,8 +9,6 @@ import pytest
 
 from open_brain.data_layer.interface import (
     Memory,
-    RefineAction,
-    RefineResult,
     SaveMemoryResult,
     SearchResult,
     TimelineResult,
@@ -63,11 +61,6 @@ def mock_dl():
         "memories": 100, "sessions": 10, "relationships": 50,
         "db_size_bytes": 1048576, "db_size_mb": 1.0,
     }
-    dl.refine_memories.return_value = RefineResult(
-        analyzed=5,
-        actions=[RefineAction(action="merge", memory_ids=[1, 2], reason="duplicate", executed=True)],
-        summary="Analyzed 5 memories, suggested 1 actions",
-    )
     return dl
 
 
@@ -714,41 +707,6 @@ class TestStatsTool:
 
 # ─── RefineMemories tool ──────────────────────────────────────────────────────
 
-class TestRefineMemoriesTool:
-    @pytest.mark.asyncio
-    async def test_refine_memories_returns_summary(self, mock_dl):
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            from open_brain.server import refine_memories
-            result = await refine_memories()
-            data = json.loads(result)
-            assert "analyzed" in data
-            assert "summary" in data
-            assert "actions" in data
-            assert data["analyzed"] == 5
-
-    @pytest.mark.asyncio
-    async def test_refine_memories_dry_run(self, mock_dl):
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            from open_brain.server import refine_memories
-            await refine_memories(scope="recent", limit=10, dry_run=True)
-            call_args = mock_dl.refine_memories.call_args[0][0]
-            assert call_args.dry_run is True
-            assert call_args.scope == "recent"
-            assert call_args.limit == 10
-
-    @pytest.mark.asyncio
-    async def test_refine_memories_actions_structure(self, mock_dl):
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            from open_brain.server import refine_memories
-            result = await refine_memories()
-            data = json.loads(result)
-            assert len(data["actions"]) == 1
-            action = data["actions"][0]
-            assert action["action"] == "merge"
-            assert action["memory_ids"] == [1, 2]
-            assert action["executed"] is True
-
-
 # ─── IMPORTANT tool ───────────────────────────────────────────────────────────
 
 class TestImportantTool:
@@ -1163,7 +1121,7 @@ class TestToolsIntegration:
     async def test_save_and_search_memory(self):
         """Save a memory and then find it via search."""
         from open_brain.server import save_memory, search
-        save_result = json.loads(await save_memory(text="Integration test memory", type="test", provenance={"producer": "test-suite", "source_ref": "test-suite:test_tools"}))
+        save_result = json.loads(await save_memory(text="Integration test memory", type="learning", provenance={"producer": "test-suite", "source_ref": "test-suite:test_tools"}))
         assert save_result["id"] > 0
 
         # Search for it

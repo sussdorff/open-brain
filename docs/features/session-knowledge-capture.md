@@ -50,7 +50,8 @@ Python entry point: `open_brain.session_knowledge.capture_session_knowledge`
 
 Idempotency identity: `actor|producer|source_ref|schema_version`. The MCP tool
 binds `actor` from the authenticated principal on Bearer (`sub`), API-key
-(`api-key:configured`), and URL-token (`url-token:<name>`) paths. Direct
+(`api-key:<name>` for a key in `NAMED_API_KEYS`, the shared `api-key:configured`
+for a key in `API_KEYS`), and URL-token (`url-token:<name>`) paths. Direct
 Python callers must pass an explicit auditable `actor`. Replay of the same
 normalized payload returns the prior ids (including stored redacted
 `judge_outcomes` and classification `issues`). A different payload under the

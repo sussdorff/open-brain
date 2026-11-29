@@ -11,7 +11,7 @@ Use `save_memory` for all supported capture types. The primary content goes in
 
 Supported agent capture patterns:
 
-- Idea capture: `save_memory(text=..., type="observation", project=..., metadata={"capture_template": "observation"})`
+- Idea capture: `save_memory(text=..., type="idea", project=..., metadata={"capture_template": "observation"})`
 - Journal capture: `save_memory(text=..., type="journal", project=..., metadata={"capture_template": "journal", "entry_date": "2026-07-12T09:00:00"})`
 - URL resource capture: `save_memory(text=..., type="resource", project=..., metadata={"capture_template": "resource", "url": "<resource-url>", "source_type": "web"})`
 - structured knowledge item capture: use the canonical personal-knowledge types documented by `save_memory`, such as `concept`, `decision`, `meeting`, `project`, or `person`.
@@ -32,28 +32,12 @@ Supported operations to review outstanding inbox captures:
 Capture status transitions do not change the lifecycle status unless
 `lifecycle_status` is explicitly supplied.
 
-## Daily Review
+## Daily and Weekly Review
 
-Use `daily_review(date="YYYY-MM-DD", project=...)` or `ob daily [DATE] --project <project>`.
-
-The daily review is a base memory-scope operation, like `search` and `timeline`.
-It returns:
-
-- Date-bounded entries for the selected calendar day.
-- Source references from `metadata.url`, `metadata.source_ref`,
-  `metadata.paperless_reference.document_id`, or `session_ref` metadata when present.
-- Date-bounded unresolved inbox captures for the same day.
-- Counts for total entries, unresolved captures, and entries by type.
-
-## Weekly Review
-
-Use the existing `weekly_briefing(weeks_back=..., project=...)` tool for weekly
-review. Weekly briefing remains an evolution-gated MCP tool and includes memory
-counts, top entities, trends, open loops, cross-project connections, decay
-warnings, canonical entity state, and inbox state.
-
-See [weekly-briefing.md](weekly-briefing.md) for the full field reference and
-return-type schema.
+`daily_review`, `ob daily` and `weekly_briefing` were retired in cognovis/open-brain#37. Build a
+daily or weekly review from `search` with `date_start`/`date_end`, `timeline`
+with a date window, and `search(capture_status="inbox")` for unresolved
+captures, as Shikigami's `daily-briefing` and `weekly-report` skills do.
 
 ## Related Documentation
 

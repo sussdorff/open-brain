@@ -1,12 +1,12 @@
 # Typed Relationships
 
-Typed relationships allow memories to be connected with semantic edge labels, enabling structured graph traversal beyond the implicit `similar_to` edges created by the embedding dedup pipeline.
+Typed relationships allow memories to be connected with semantic edge labels, enabling structured graph traversal beyond the legacy `similar_to` edges. Since cognovis/open-brain#37 no insert writes `similar_to` edges; existing rows remain.
 
 ## Valid Link Types
 
 | link_type | Meaning |
 |---|---|
-| `similar_to` | Legacy — auto-written by embedding dedup. Indicates semantic similarity. |
+| `similar_to` | Legacy — written on insert before cognovis/open-brain#37, no longer written. Indicates semantic similarity. |
 | `attended_by` | A meeting memory references a person memory (meeting → person). |
 | `mentioned_in` | A person is mentioned in a memory (person → memory). |
 | `spawned_task` | A meeting or mention caused a task to be created (meeting/mention → bd issue). |
@@ -104,4 +104,4 @@ DATABASE_URL=postgresql://... python scripts/migrate_relationships_backfill.py
 
 ## Backcompat
 
-The existing `relation_type` column is untouched. The new `link_type` column is the semantic typed API layer. The auto-linking path in `_embed_and_link` continues to write `relation_type='similar_to'` as before, and those rows automatically get `link_type='similar_to'` via the column default.
+The existing `relation_type` column is untouched. The new `link_type` column is the semantic typed API layer. The auto-linking path (`_embed_and_link`) was removed in cognovis/open-brain#37; embedding a new memory writes no relationships.

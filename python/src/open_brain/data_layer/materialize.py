@@ -152,13 +152,14 @@ async def execute_triage_actions(
             case "archive":
                 results.append(await materialize_archive(memory, archive_fn))
             case "merge":
-                # Merge is handled by the pipeline via refine_memories
+                # Nothing merges memories any more: refine_memories, which
+                # did, was retired in cognovis/open-brain#37.
                 results.append(
                     MaterializeActionResult(
                         memory_id=action.memory_id,
                         action="merge",
-                        success=True,
-                        detail="Delegated to refine_memories",
+                        success=False,
+                        detail="Not executed: memory merge is retired",
                     )
                 )
             case _:

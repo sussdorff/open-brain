@@ -10,9 +10,6 @@ import pytest
 
 from open_brain.data_layer.embedding import to_pg_vector
 from open_brain.data_layer.interface import Memory, SearchParams
-from open_brain.data_layer.refine import find_obvious_duplicates
-
-
 def _memory(memory_id: int, priority: float, content: str = "content") -> Memory:
     return Memory(
         id=memory_id,
@@ -88,89 +85,6 @@ class TestToPgVector:
 
 
 # ─── FindObviousDuplicates tests ───────────────────────────────────────────────
-
-class TestFindObviousDuplicates:
-    def test_finds_duplicates_by_title(self, sample_memories):
-        # sample_memories[0] and [1] both have title "Python best practices"
-        actions = find_obvious_duplicates(sample_memories)
-        merge_actions = [a for a in actions if a.action == "merge"]
-        assert len(merge_actions) == 1
-        assert set(merge_actions[0].memory_ids) == {1, 2}
-
-    def test_no_duplicates(self):
-        from open_brain.data_layer.interface import Memory
-        memories = [
-            Memory(
-                id=1, index_id=1, session_id=None, type="obs", title="Unique title A",
-                subtitle=None, narrative=None, content="Content A",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-            Memory(
-                id=2, index_id=1, session_id=None, type="obs", title="Unique title B",
-                subtitle=None, narrative=None, content="Content B",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-        ]
-        actions = find_obvious_duplicates(memories)
-        assert actions == []
-
-    def test_empty_title_uses_content_prefix(self):
-        from open_brain.data_layer.interface import Memory
-        memories = [
-            Memory(
-                id=1, index_id=1, session_id=None, type="obs", title=None,
-                subtitle=None, narrative=None, content="Same content prefix here",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-            Memory(
-                id=2, index_id=1, session_id=None, type="obs", title=None,
-                subtitle=None, narrative=None, content="Same content prefix here",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-        ]
-        actions = find_obvious_duplicates(memories)
-        assert len(actions) == 1
-        assert actions[0].action == "merge"
-        assert set(actions[0].memory_ids) == {1, 2}
-
-    def test_case_insensitive_matching(self):
-        from open_brain.data_layer.interface import Memory
-        memories = [
-            Memory(
-                id=1, index_id=1, session_id=None, type="obs", title="Python Tips",
-                subtitle=None, narrative=None, content="content",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-            Memory(
-                id=2, index_id=1, session_id=None, type="obs", title="python tips",
-                subtitle=None, narrative=None, content="content",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            ),
-        ]
-        actions = find_obvious_duplicates(memories)
-        assert len(actions) == 1
-
-    def test_three_duplicates_merge_all(self):
-        from open_brain.data_layer.interface import Memory
-        memories = [
-            Memory(
-                id=i, index_id=1, session_id=None, type="obs", title="Same",
-                subtitle=None, narrative=None, content="content",
-                metadata={}, priority=0.5, stability="stable", access_count=0,
-                last_accessed_at=None, created_at="", updated_at="",
-            )
-            for i in [10, 20, 30]
-        ]
-        actions = find_obvious_duplicates(memories)
-        assert len(actions) == 1
-        assert set(actions[0].memory_ids) == {10, 20, 30}
-
 
 # ─── PostgresDataLayer unit tests (mocked pool) ───────────────────────────────
 

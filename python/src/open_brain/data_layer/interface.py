@@ -124,7 +124,7 @@ def build_origin_provenance(
 # ─── Relationship link-type constants ────────────────────────────────────────
 
 VALID_LINK_TYPES: frozenset[str] = frozenset({
-    "similar_to",       # legacy, auto-written by embedding dedup
+    "similar_to",       # legacy; no longer written on insert
     "attended_by",      # meeting -> person
     "mentioned_in",     # person -> memory where mentioned
     "spawned_task",     # meeting/mention -> bd issue
@@ -579,7 +579,6 @@ class SaveMemoryParams:
     user_id: str | None = None  # authenticated user who created this memory
     upsert_mode: Literal["append", "replace"] = "append"
     importance: str = "medium"  # caller-declared significance: critical|high|medium|low
-    dedup_mode: Literal["skip", "merge"] = "skip"  # auto-dedup strategy at store time
     duplicate_of: int | None = None  # caller-asserted duplicate; short-circuits dedup logic
     # Internal non-wire signal from the MCP/server judge boundary. Ordinary direct
     # callers remain evidence-only; do not derive this from caller-authored metadata.
@@ -702,37 +701,6 @@ def canonical_entity_identity(memory: Memory) -> dict[str, int | str] | None:
 
 
 @dataclass
-class RefineParams:
-    """Parameters for memory refinement."""
-
-    scope: str | None = None  # "recent" | "project:<name>" | "duplicates" | "low-priority"
-    limit: int | None = None
-    dry_run: bool = False
-
-
-@dataclass
-class RefineAction:
-    """A single refinement action suggested by the LLM."""
-
-    action: str  # "merge" | "promote" | "demote" | "delete"
-    memory_ids: list[int]
-    reason: str
-    executed: bool = False
-    similarity: float | None = None  # cosine similarity (duplicates scope only)
-    skip_llm_merge: bool = False  # skip LLM-powered content merge
-
-
-@dataclass
-class RefineResult:
-    """Result of a refine_memories operation."""
-
-    analyzed: int
-    actions: list[RefineAction]
-    summary: str
-    protected_canonical_entities: int = 0
-
-
-@dataclass
 class SearchResult:
     """Result of a search operation."""
 
@@ -795,16 +763,6 @@ LIFECYCLE_REVIEW_STATES: frozenset[str] = frozenset(
 
 
 @dataclass
-class TriageParams:
-    """Parameters for memory triage."""
-
-    scope: str | None = None  # "recent" | "project:<name>" | "type:<name>" | "session_ref:<prefix>" | None
-    limit: int | None = None
-    dry_run: bool = False
-    policy_version: str = LIFECYCLE_POLICY_VERSION
-
-
-@dataclass
 class TriageAction:
     """A single triage decision for one memory."""
 
@@ -817,15 +775,6 @@ class TriageAction:
     lifecycle_action_id: int | None = None
     policy_version: str | None = None
     state: str | None = None
-
-
-@dataclass
-class TriageResult:
-    """Result of a triage_memories operation."""
-
-    analyzed: int
-    actions: list[TriageAction]
-    summary: str
 
 
 @dataclass
@@ -939,62 +888,9 @@ class DecayResult:
     protected_canonical_entities: int = 0  # stale canonical entities skipped by decay
 
 
-@dataclass
-class ClusterPlan:
-    """Plan for a single cluster of near-duplicate memories."""
-
-    cluster_id: int
-    members: list[int]        # all member IDs
-    canonical_id: int         # the one to keep
-    to_delete: list[int]      # members minus canonical
-
-
 _VALID_COMPACT_STRATEGIES = frozenset(
     ["keep_highest_access", "keep_latest", "keep_most_comprehensive"]
 )
-
-
-@dataclass
-class CompactParams:
-    """Parameters for compact_memories operation."""
-
-    scope: str | None = None
-    threshold: float = 0.87
-    strategy: str = "keep_highest_access"
-    dry_run: bool = True
-
-    def __post_init__(self) -> None:
-        if not (0.0 <= self.threshold <= 1.0):
-            raise ValueError(
-                f"threshold must be between 0.0 and 1.0, got {self.threshold}"
-            )
-        if self.strategy not in _VALID_COMPACT_STRATEGIES:
-            raise ValueError(
-                f"Unknown strategy: {self.strategy!r}. Expected one of: "
-                + ", ".join(sorted(_VALID_COMPACT_STRATEGIES))
-            )
-        if self.scope is not None:
-            if not (
-                self.scope.startswith("project:")
-                or self.scope.startswith("type:")
-            ):
-                raise ValueError(
-                    f"Unknown scope format: {self.scope!r}. "
-                    "Expected None, 'project:<name>', or 'type:<name>'"
-                )
-
-
-@dataclass
-class CompactResult:
-    """Result of a compact_memories operation."""
-
-    clusters_found: int
-    memories_deleted: int
-    memories_kept: list[int]
-    deleted_ids: list[int]
-    strategy_used: str
-    plan: list[ClusterPlan]   # always populated (dry_run=True: plan only; False: executed)
-    protected_canonical_entities: int = 0
 
 
 class DataLayer(Protocol):
@@ -1053,11 +949,7 @@ class DataLayer(Protocol):
         after_id: int | None = None,
     ) -> dict[str, Any]: ...
 
-    async def refine_memories(self, params: RefineParams) -> RefineResult: ...
-
     async def delete_memories(self, params: DeleteParams) -> DeleteResult: ...
-
-    async def triage_memories(self, params: TriageParams) -> TriageResult: ...
 
     async def list_lifecycle_actions(
         self, params: LifecycleActionQueryParams
@@ -1070,8 +962,6 @@ class DataLayer(Protocol):
     async def materialize_memories(self, params: MaterializeParams) -> MaterializeResult: ...
 
     async def decay_memories(self, params: DecayParams) -> DecayResult: ...
-
-    async def compact_memories(self, params: CompactParams) -> CompactResult: ...
 
     async def get_wake_up_memories(self, limit: int = 500, project: str | None = None) -> list[Memory]: ...
 

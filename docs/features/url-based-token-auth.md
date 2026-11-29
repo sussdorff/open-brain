@@ -87,7 +87,7 @@ URL tokens can grant two scopes:
 | Scope | Purpose | Restrictions |
 |-------|---------|--------------|
 | `memory` | Core memory tools: `search`, `save_memory`, `timeline`, `get_observations`, etc. | Always allowed |
-| `evolution` | Self-improvement tools: `weekly_briefing`, `analyze_briefing_engagement`, `generate_evolution_suggestion`, etc. | Always allowed |
+| `evolution` | Session-learning tools: `analyze_session_learnings`, `get_session_learning_analysis_run`, `review_session_learning` | Always allowed |
 | `admin` | (Reserved) | **Never granted to URL tokens** — stripped at issuance and at verification |
 
 When a URL token is used, the `admin` scope is **always removed** from the effective scopes, even if:

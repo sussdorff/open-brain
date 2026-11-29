@@ -35,6 +35,22 @@ CANONICAL_PERSONAL_KNOWLEDGE_TYPES: tuple[str, ...] = (
     "person",
 )
 
+# Types a caller may name on a new write (cognovis/open-brain#37): the
+# canonical personal-knowledge types plus the types active consumers
+# (briefings, session-retro, ingest-content, session capture) write and read.
+# Rows restored from a portable bundle keep their historical type.
+WRITABLE_MEMORY_TYPES: frozenset[str] = frozenset(
+    (
+        *CANONICAL_PERSONAL_KNOWLEDGE_TYPES,
+        "goal",
+        "curated_content",
+        "transcript",
+        "session_event",
+        "learning",
+        "session_summary",
+    )
+)
+
 # Explicit caller-supplied type aliases -> canonical type. Consumed by
 # capture_router.normalize_memory_type() for pre-classification
 # normalization of caller-provided `type` values.

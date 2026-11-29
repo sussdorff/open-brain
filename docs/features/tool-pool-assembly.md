@@ -20,7 +20,7 @@ This decouples authentication (already enforced by Bearer middleware) from autho
 - **Future extensibility** — Define new scopes and tool groupings as features evolve
 
 **Current tools protected:**
-- `evolution` scope required for: `weekly_briefing`, `analyze_briefing_engagement`, `generate_evolution_suggestion`, `log_evolution_approval`, `query_evolution_history_tool`
+- `evolution` scope required for: `analyze_session_learnings`, `get_session_learning_analysis_run`, `review_session_learning` (the briefing and evolution-suggestion tools were removed in cognovis/open-brain#37; examples below that name `generate_evolution_suggestion` are history)
 
 ## Wie es funktioniert
 
@@ -31,7 +31,7 @@ OAuth clients are issued access tokens with a set of scopes (stored as JWT claim
 | Scope | Tools | Purpose |
 |-------|-------|---------|
 | `memory` | search, save_memory, timeline, get_observations, etc. | Core memory operations |
-| `evolution` | weekly_briefing, analyze_briefing_engagement, generate_evolution_suggestion, log_evolution_approval, query_evolution_history_tool | Self-improvement loop and adaptation |
+| `evolution` | analyze_session_learnings, get_session_learning_analysis_run, review_session_learning | Session-learning analysis and review |
 | `admin` | (reserved; no tools currently) | Future admin/maintenance tools |
 
 ### Architecture

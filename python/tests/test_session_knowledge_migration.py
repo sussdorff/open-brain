@@ -1228,21 +1228,22 @@ class TestReceiptSafety:
 
 
 def test_hybrid_search_sql_excludes_archived_and_superseded() -> None:
-    """K1-03: hybrid_search/browse exclude migration-superseded + default archived."""
+    """K1-03: hybrid_search/browse exclude migration-superseded and archived rows."""
     from pathlib import Path
 
     runtime = Path("src/open_brain/data_layer/postgres.py").read_text(encoding="utf-8")
     bootstrap = Path("../scripts/bootstrap_test_schema.sql").read_text(encoding="utf-8")
     marker = "session_knowledge_migration,superseded_by_operation"
-    # Capture-inbox may include archived lifecycle; normal retrieval may not.
-    assert marker in runtime and "p_capture_status IS NOT NULL" in runtime
-    assert "m.metadata->>'status' <> 'archived'" in runtime
-    assert marker in bootstrap and "p_capture_status IS NOT NULL" in bootstrap
+    # No capture-status exception: archived rows stay out of every search.
+    assert marker in runtime and "p_capture_status IS NOT NULL" not in runtime
+    assert "metadata->>'status' <> 'archived'" in runtime
+    assert "m.metadata->>'status' <> 'archived'" in bootstrap
+    assert marker in bootstrap and "p_capture_status IS NOT NULL" not in bootstrap
 
 
 @pytest.mark.asyncio
-async def test_browse_sql_excludes_archived_unless_capture_status() -> None:
-    """K1-03: browse path excludes archived by default; capture inbox keeps them."""
+async def test_browse_sql_excludes_archived_also_with_capture_status() -> None:
+    """K1-03: browse excludes archived rows, also when filtering by capture status."""
     from contextlib import asynccontextmanager
     from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1275,8 +1276,7 @@ async def test_browse_sql_excludes_archived_unless_capture_status() -> None:
         await dl.search(SearchParams(capture_status="inbox", limit=5))
         inbox_sql = conn.fetch.call_args[0][0]
         assert "superseded_by_operation" in inbox_sql
-        # capture inbox must not add the default archived lifecycle exclusion
-        assert "m.metadata->>'status' <> 'archived'" not in inbox_sql
+        assert "m.metadata->>'status' <> 'archived'" in inbox_sql
 
 
 @pytest.mark.integration

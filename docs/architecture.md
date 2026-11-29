@@ -130,13 +130,12 @@ Memories flow through a defined lifecycle from creation to long-term storage:
 
 | Stage | Tool | Mode | Description |
 |-------|------|------|-------------|
-| **Save** | `save_memory` | Auto/Manual | Store observation with metadata. Auto-embeds async. **Capture Router** applies templates concurrently. Auto-extracts entities (people, orgs, tech, locations, dates). Optional `dedup_mode="merge"` enables semantic deduplication via vector similarity (see Deduplication section). |
+| **Save** | `save_memory` | Auto/Manual | Store observation with metadata. Auto-embeds async. **Capture Router** applies templates concurrently. Auto-extracts entities (people, orgs, tech, locations, dates). Exact repeats are deduplicated (see Deduplication section); `dedup_mode` is deprecated and ignored. Only the write taxonomy is accepted as `type`. |
 | **Embed** | (internal) | Automatic | Voyage-4 embedding + auto-link to similar memories (cosine > 0.65). |
 | **Search** | `search`, `timeline`, `get_observations` | On demand | 3-step funnel: search → context → details. Minimizes token usage. |
-| **Refine** | `refine_memories` | Automatic | LLM finds duplicates, merges similar, adjusts priority. Rule-based. |
-| **Decay** | `decay_memories` / `run_lifecycle_pipeline` (Step 0) | Automatic | Reduce priority of stale memories using importance-class multipliers (critical=no decay, high=0.5×, medium=1.0×, low=2.0×). Access-count damping: effective rate ÷ (1 + access_count × 0.1). Boost frequently accessed memories. Recall-triggered decay fires on `search()` if `last_decay_at` > 24 h. Critical/high memories protected from pruning. |
-| **Triage** | `triage_memories` / `run_lifecycle_pipeline` | Staging-only | LLM classifies eligible memories and stores one proposal per `(memory_id, policy_version)`. Repeated non-dry runs skip memories already classified by the active policy; failed classifications are re-reserved with a new ownership token. Dry runs re-preview the full eligible scope without writing or populating the queue. Incomplete owned reservations fail immediately. `list_lifecycle_actions` and `set_lifecycle_action_state` expose review outcomes without executing proposals. |
-| **Materialize** | `materialize_memories` | Semi-auto | Executes approved triage actions without writing host files: `promote` and `scaffold` return handoffs (a reviewed repository pull request or the `memory-promotion.v1` ledger; a hosted issue via `ccore tracker create`), `archive` sets priority to 0.1, `merge` delegates to `refine_memories`, `keep` is a no-op. `metadata.materialize_path` is ignored. |
+| **Decay** | `decay_memories` | Automatic | Reduce priority of stale memories using importance-class multipliers (critical=no decay, high=0.5×, medium=1.0×, low=2.0×). Access-count damping: effective rate ÷ (1 + access_count × 0.1). Boost frequently accessed memories. Recall-triggered decay fires on `search()` if `last_decay_at` > 24 h. Critical/high memories protected from pruning. |
+| **Triage** | — | Retired | `triage_memories` and `run_lifecycle_pipeline` were removed in cognovis/open-brain#37. `list_lifecycle_actions` and `set_lifecycle_action_state` still expose stored proposals. |
+| **Materialize** | `materialize_memories` | Semi-auto | Executes approved triage actions without writing host files: `promote` and `scaffold` return handoffs (a reviewed repository pull request or the `memory-promotion.v1` ledger; a hosted issue via `ccore tracker create`), `archive` sets priority to 0.1, `merge` is not executed (it reports `success=false`, "Not executed: memory merge is retired"), `keep` is a no-op. `metadata.materialize_path` is ignored. |
 
 ## Capture Router
 
@@ -299,7 +298,7 @@ Triggered automatically during work hours via the `memory-heartbeat` skill:
 
 #### Content-Hash Deduplication (default)
 
-Both extraction modes use **content-hash deduplication** (SHA-256 of normalized content) to prevent duplicate learnings. When a duplicate is detected within the 30-day dedup window, the response surfaces `duplicate_of: <id>` to indicate the canonical row. This is the default behavior and requires no special parameters.
+`save_memory` stores an exact repeat only once. A write is a duplicate when an existing row in the same index matches its normalized content hash (whitespace collapsed, case folded) or its raw content hash, is neither archived nor superseded, and — when `metadata.source_ref` or `metadata.filePath` is present — has the same source and `metadata.revision`. There is no time window. Copies from different sources and a new revision of the same source are kept. The response surfaces `duplicate_of: <id>` for the existing row.
 
 See [Periodic Learnings Extraction](./features/periodic-learnings-extraction.md) for detailed documentation.
 
@@ -307,12 +306,12 @@ See [Periodic Learnings Extraction](./features/periodic-learnings-extraction.md)
 
 If the caller explicitly passes `duplicate_of=<id>` in `save_memory` parameters, the call returns immediately with `id=<id>` and no DB access. This takes precedence over all other dedup modes and upsert paths.
 
-#### Semantic Deduplication (opt-in)
+#### Semantic Deduplication (retired)
 
-`save_memory` supports an optional `dedup_mode` parameter (`"skip"` | `"merge"`, default `"skip"`):
-
-- **`dedup_mode="skip"`** — identical to the default content-hash path. No vector search, no mutation.
-- **`dedup_mode="merge"`** — runs a vector similarity search (Voyage-4 embeddings, cosine similarity) scoped to the same `index_id` and dedup window (30 days). If the best match has similarity ≥ `DEDUP_THRESHOLD` (default 0.85, config-driven), the call **merges into the existing row** rather than inserting a new one.
+Semantic merge was removed in cognovis/open-brain#37 because it dropped incoming text, such as a
+reversed decision, when it was similar to an earlier entry. `dedup_mode` is still
+accepted (`"skip"` | `"merge"`) but ignored; no write merges into another row.
+The merge rules below are history.
 
 **Merge rules (when a hit is found):**
 
@@ -325,7 +324,7 @@ If the caller explicitly passes `duplicate_of=<id>` in `save_memory` parameters,
 | `last_accessed_at` | **Unchanged** — same recall-only rule |
 | `priority` | **Unchanged** — preserved from existing row |
 
-The merge path uses only vector similarity (no LLM call). The `duplicate_of` caller-provided short-circuit always wins over semantic dedup: if both are supplied, merge logic is never consulted.
+The caller-provided `duplicate_of` short-circuit still wins over the exact-duplicate check.
 
 ## Retrieval Contract
 
@@ -406,9 +405,10 @@ docker compose up -d
 
 ### 2. Service-only (Bring Your Own Postgres)
 
-For embedding into existing stacks:
+For embedding into existing stacks (the image tag is pinned to a commit, never `:latest`):
 
 ```bash
+export OPEN_BRAIN_IMAGE_TAG=$(git rev-parse --short=7 HEAD)
 docker compose -f docker-compose.service.yml pull
 docker compose -f docker-compose.service.yml up -d
 ```
@@ -440,7 +440,7 @@ Requires a running Postgres instance with pgvector.
 ### Key Indexes
 
 - **HNSW vector index** on `memories.embedding` (cosine similarity, m=16, ef_construction=64)
-- **GIN full-text index** on `to_tsvector('english', title || ' ' || content)`
+- **GIN full-text index** on the stored `search_vector` column: English and German `to_tsvector` of title (A), subtitle (B), narrative (C) and content (D); queries OR `websearch_to_tsquery` in both languages
 - **GIN trigram index** on `content` for fuzzy matching
 - Standard B-tree indexes on `type`, `created_at`, `priority`
 

@@ -10,14 +10,13 @@ AK 4: Unauthenticated callers see only public tools — satisfied by existing
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 from open_brain.server import (
     _EVOLUTION_TOOLS,
     _current_scopes,
-    ScopeDeniedError,
 )
 
 
@@ -158,48 +157,3 @@ class TestUnauthenticatedToolList:
 
 # ─── Defense-in-depth: scope check at tool call time ─────────────────────────
 
-@pytest.mark.integration
-class TestScopeRuntimeEnforcement:
-    """Defense-in-depth: scope check happens at tool call time, not just tool listing."""
-
-    @pytest.mark.asyncio
-    async def test_evolution_tool_raises_without_scope(self, mock_dl):
-        """generate_evolution_suggestion raises ScopeDeniedError without evolution scope."""
-        from open_brain.server import generate_evolution_suggestion
-
-        with patch("open_brain.server.get_dl", return_value=mock_dl):
-            token = _current_scopes.set(("memory",))
-            try:
-                with pytest.raises(ScopeDeniedError) as exc_info:
-                    await generate_evolution_suggestion()
-                # Verify the error message references the 'evolution' scope
-                assert "evolution" in str(exc_info.value).lower(), (
-                    f"Expected error message to reference 'evolution' scope, got: {exc_info.value}"
-                )
-            finally:
-                _current_scopes.reset(token)
-
-    @pytest.mark.asyncio
-    async def test_evolution_tool_succeeds_with_scope(self, mock_dl):
-        """generate_evolution_suggestion does not raise when evolution scope is present."""
-        from open_brain.server import generate_evolution_suggestion
-        from open_brain.evolution import EngagementReport
-
-        # Mock the analyze_engagement and generate_suggestion calls
-        engagement_report = EngagementReport(
-            period_days=7,
-            total_briefings=10,
-            has_sufficient_data=True,
-            by_type=[],
-        )
-        with (
-            patch("open_brain.server.get_dl", return_value=mock_dl),
-            patch("open_brain.server.analyze_engagement", return_value=engagement_report),
-            patch("open_brain.server.generate_suggestion", return_value=None),
-        ):
-            token = _current_scopes.set(("memory", "evolution"))
-            try:
-                # Absence of exception IS the assertion — scope check passes
-                await generate_evolution_suggestion()
-            finally:
-                _current_scopes.reset(token)

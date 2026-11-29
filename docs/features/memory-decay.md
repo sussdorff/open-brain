@@ -1,5 +1,8 @@
 # Memory Decay
 
+> **Updated for cognovis/open-brain#37.** `run_lifecycle_pipeline`, `triage_memories`, `refine_memories`, `weekly_briefing` and the `triage`, `refine` and `digest` modules were removed. `decay_memories` and the `decay_unused_priorities()` function described here still run; the sections on the lifecycle pipeline, triage, refine and the weekly briefing are history.
+
+
 Automatic priority reduction for unaccessed memories and priority boosting for frequently accessed memories, keeping the memory system fresh and focused on active knowledge.
 
 ## Was

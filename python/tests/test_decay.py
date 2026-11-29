@@ -169,47 +169,6 @@ async def test_decay_recent_protected():
 # ─── AK4: Decaying memories appear in weekly briefing ────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_decay_in_briefing():
-    """AK4: Memory 40 days stale with access_count=1 appears in briefing decay_warnings.
-
-    NOTE: AK4 is satisfied by the pre-existing briefing integration in open_brain/digest.py
-    via _find_decay_warnings(), which already used the same 30-day stale criteria before
-    this bead. This test verifies the existing integration still works correctly — it is
-    NOT testing new code introduced by this bead.
-    """
-    # This test verifies AK4: pre-existing _find_decay_warnings() in digest.py uses the same 30-day stale threshold. If that function moves, update this test's import path.
-    from open_brain.digest import _find_decay_warnings
-
-    stale_memory = _make_memory(
-        mid=10,
-        title="Old Decision",
-        created_at=NOW - timedelta(days=60),
-        last_accessed_at=NOW - timedelta(days=40),
-        # access_count=1 is intentional: _find_decay_warnings() uses max_access_count=2 threshold,
-        # so access_count=1 still qualifies as a low-access stale memory and appears in decay warnings.
-        # access_count=0 would also work, but 1 validates the threshold boundary more precisely.
-        access_count=1,
-    )
-    recent_memory = _make_memory(
-        mid=11,
-        title="Fresh Note",
-        created_at=NOW - timedelta(days=3),
-        last_accessed_at=NOW - timedelta(days=1),
-        access_count=5,
-    )
-
-    # Use the same stale_days=30 as DecayParams default
-    warnings = _find_decay_warnings([stale_memory, recent_memory], now=NOW, stale_days=30)
-
-    decay_ids = [w["memory_id"] for w in warnings]
-    assert 10 in decay_ids, "Stale memory must appear in decay warnings"
-    assert 11 not in decay_ids, "Recent memory must not appear in decay warnings"
-
-    warning = next(w for w in warnings if w["memory_id"] == 10)
-    assert warning["days_unaccessed"] >= 30
-
-
 # ─── AK5: Decay is reversible (boost restores priority) ───────────────────────
 
 
@@ -353,29 +312,6 @@ def test_compute_decay_delta_unknown_importance_defaults_medium() -> None:
 
 
 # ─── AK7: Critical memory is never pruned ────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_low_priority_query_excludes_critical_and_high() -> None:
-    """AK7: The low-priority refine scope sends SQL that excludes critical and high importance memories."""
-    from open_brain.data_layer.postgres import PostgresDataLayer
-    from open_brain.data_layer.interface import RefineParams
-
-    dl = PostgresDataLayer()
-    params = RefineParams(scope="low-priority", dry_run=True)
-
-    conn = AsyncMock()
-    conn.fetch = AsyncMock(return_value=[])
-    pool = _make_pool(conn)
-
-    with patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=pool):
-        await dl.refine_memories(params)
-
-    conn.fetch.assert_called_once()
-    sql_called = conn.fetch.call_args.args[0]
-    assert "importance NOT IN" in sql_called, (
-        "Low-priority query must exclude critical/high via importance NOT IN clause"
-    )
 
 
 @pytest.mark.asyncio

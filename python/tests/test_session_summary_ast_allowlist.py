@@ -169,12 +169,11 @@ def test_session_summary_source_literal_allowlist():
 
     # Scanner health check: if we matched zero call sites the AST walker is
     # probably broken (imports moved, constructor renamed, etc). Known
-    # writers at time of writing: server.py (session-end-hook), regenerate.py
-    # (transcript-backfill). At least one literal must exist.
+    # writer: server.py (session-end-hook). At least one literal must exist.
     assert literal_hits > 0, (
         "AST scan found zero literal source values across session_summary "
         "writers — the scanner is likely broken. Known writers: "
-        "server.py (session-end-hook), regenerate.py (transcript-backfill)."
+        "server.py (session-end-hook)."
     )
 
     assert not violations, (
@@ -188,9 +187,9 @@ def test_session_summary_source_literal_allowlist():
 
 
 def test_known_writers_detected():
-    """Regression guard: the two current in-tree literal writers are detected.
+    """Regression guard: the current in-tree literal writer is detected.
 
-    If either of these goes silent, the scanner has drifted — e.g. the
+    If it goes silent, the scanner has drifted — e.g. the
     constructor was renamed or a call site moved behind a helper that the
     AST walker no longer recognizes.
     """
@@ -203,11 +202,6 @@ def test_known_writers_detected():
         "Expected to find source='session-end-hook' literal in src — did "
         "server.py stop calling summarize_transcript_turns with an explicit "
         "source kwarg?"
-    )
-    assert "transcript-backfill" in literals, (
-        "Expected to find source='transcript-backfill' literal in src — did "
-        "regenerate.py stop calling summarize_transcript_turns with an "
-        "explicit source kwarg?"
     )
 
 

@@ -108,7 +108,7 @@ The `memory-heartbeat` skill (in `/code/claude/malte/skills/memory-heartbeat/`) 
 ```
 memory-heartbeat runs (every ~8h)
   │
-  ├─ WORK-HOURS window? → run_lifecycle_pipeline(scope=recent)
+  ├─ WORK-HOURS window? → (run_lifecycle_pipeline was removed in cognovis/open-brain#37)
   │   │
   │   └─ After pipeline, check learnings extraction...
   │       │

@@ -311,44 +311,6 @@ async def test_session_summary_write_path_preserves_execution_context() -> None:
     assert "execution_context" not in stored["provenance"]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("metadata", "expected"),
-    [
-        ({"execution_context": {"model_id": "claude-opus-5-5", "harness": "claude-code"}},
-         {"model_id": "claude-opus-5-5", "harness": "claude-code"}),
-        ({"source": "session-end-hook"}, None),
-        ({"execution_context": "not-an-object"}, None),
-    ],
-)
-async def test_regeneration_keeps_existing_execution_context(
-    tmp_path, metadata: dict, expected: dict | None
-) -> None:
-    from open_brain.data_layer.interface import SearchResult
-    from open_brain.regenerate import RegenerateParams, regenerate_summaries
-
-    transcript_dir = tmp_path / "proj"
-    transcript_dir.mkdir()
-    (transcript_dir / "session-ec.jsonl").write_text(
-        '{"type":"user","isMeta":false,"message":{"content":"work"}}\n'
-    )
-    memory = MagicMock()
-    memory.session_ref = "session-ec"
-    memory.id = 55
-    memory.metadata = metadata
-    dl = AsyncMock()
-    dl.search = AsyncMock(return_value=SearchResult(results=[memory], total=1))
-
-    with patch(
-        "open_brain.regenerate.summarize_transcript_turns",
-        new_callable=AsyncMock,
-        return_value=200,
-    ) as summarize:
-        await regenerate_summaries(
-            dl, RegenerateParams(transcript_root=str(tmp_path), dry_run=False)
-        )
-
-    assert summarize.call_args.kwargs["execution_context"] == expected
 
 
 # ─── AC4: per-cluster execution_context distribution ──────────────────────────

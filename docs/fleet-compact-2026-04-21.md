@@ -1,5 +1,9 @@
 # Fleet-wide compact_memories Run — 2026-04-21
 
+> Historical record. `compact_memories` and `scripts/fleet-compact.py` were retired in
+> cognovis/open-brain#37 because they hard-deleted rows; legacy rows are now archived
+> reversibly with `scripts/legacy_exhaust_archive.sql`.
+
 ## Summary
 
 - **Date**: 2026-04-21

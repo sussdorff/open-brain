@@ -15,7 +15,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python" / "src"))
 
 from open_brain.data_layer.interface import DataLayer, SearchParams  # noqa: E402
-from open_brain.digest import generate_daily_review, generate_weekly_briefing  # noqa: E402
 from open_brain.paperless import PaperlessClient  # noqa: E402
 from open_brain.portable_backup import (  # noqa: E402
     PortableBackupStore,
@@ -43,16 +42,17 @@ GATE_IDS = (
 # secrets) into the durable report through the ``meta`` field.
 ALLOWED_META_KEYS = frozenset({"generated_at", "open_brain_git_sha", "verifier_version"})
 
-# Capability mapping for the seven closed prerequisite beads. The checks stay
-# cheap and read-only: stats prove persisted aggregate reachability, digest
-# smoke calls prove review/capture search paths, callable checks prove the
+# Capability mapping for the closed prerequisite beads. The checks stay
+# cheap and read-only: stats prove persisted aggregate reachability, a capture
+# inbox query proves the inbox path, callable checks prove the
 # Paperless/import/backup primitives are wired, and the live Paperless probes
-# are left to the dedicated paperless_references gate.
+# are left to the dedicated paperless_references gate. The daily/weekly
+# review capability (open-brain-5qo) retired with the digest module
+# (cognovis/open-brain#37).
 REQUIRED_CAPABILITY_IDS = (
     "open-brain-ccd",  # canonical entity filtering is wired and returns a valid count
     "open-brain-hws",  # canonical vocabulary: non-empty stats type taxonomy
-    "open-brain-slu",  # capture inbox: daily review exposes unresolved capture counts
-    "open-brain-5qo",  # agent capture plus daily/weekly review: both digest calls succeed
+    "open-brain-slu",  # capture inbox: the inbox query answers with a valid count
     "open-brain-amq",  # Paperless resolution capability: resolver method is wired
     "open-brain-brt",  # migration import capability: dry-run importer is callable and vault exists
     "open-brain-jhg",  # portable backup capability: export/restore/verify primitives are callable
@@ -287,15 +287,12 @@ async def _evaluate_open_brain_capabilities(
                 if canonical_query_succeeded:
                     canonical_count = canonical_total
 
-        today = datetime.now(tz=UTC).date().isoformat()
-        daily_review = None
-        if required & {"open-brain-slu", "open-brain-5qo"}:
-            daily_review = await generate_daily_review(data_layer, date=today, max_items=5)
-        weekly_briefing = None
-        if "open-brain-5qo" in required:
-            weekly_briefing = await generate_weekly_briefing(
-                data_layer, weeks_back=1, max_memories=5
+        inbox_total = None
+        if "open-brain-slu" in required:
+            inbox_result = await data_layer.search(
+                SearchParams(capture_status="inbox", limit=1)
             )
+            inbox_total = getattr(inbox_result, "total", None)
 
         stats_memories = _safe_int(stats.get("memories"))
         stats_relationships = _safe_int(stats.get("relationships"))
@@ -305,20 +302,10 @@ async def _evaluate_open_brain_capabilities(
             "open-brain-ccd": canonical_query_succeeded,
             "open-brain-hws": stats_memories > 0 and bool(type_counts),
             "open-brain-slu": (
-                daily_review is not None
-                and stats_memories > 0
-                and isinstance(daily_review.counts, dict)
-                and "unresolved" in daily_review.counts
-            ),
-            "open-brain-5qo": (
-                daily_review is not None
-                and weekly_briefing is not None
-                and isinstance(daily_review.counts, dict)
-                and bool(daily_review.counts)
-                and isinstance(weekly_briefing.memory_counts, dict)
-                and bool(weekly_briefing.memory_counts)
-                and isinstance(weekly_briefing.inbox_state, dict)
-                and bool(weekly_briefing.inbox_state)
+                stats_memories > 0
+                and isinstance(inbox_total, int)
+                and not isinstance(inbox_total, bool)
+                and inbox_total >= 0
             ),
             "open-brain-amq": callable(getattr(paperless_client, "resolve_reference", None)),
             "open-brain-brt": callable(import_vault) and Path(vault_path).expanduser().exists(),

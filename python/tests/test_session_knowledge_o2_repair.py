@@ -127,12 +127,12 @@ class TestO201AuthenticatedActorOnAllPaths:
             return MagicMock(status_code=200)
 
         with patch.object(
-            middleware, "_get_api_keys", return_value=frozenset({api_key})
+            middleware, "_get_api_keys", return_value={api_key: "api-key:hooks"}
         ):
             await middleware.dispatch(request, call_next)
 
         actor = captured["user_id"]
-        assert actor == "api-key:configured"
+        assert actor == "api-key:hooks"
         assert api_key not in actor
         # Must not contain a digest or other credential-derived value.
         key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()

@@ -239,23 +239,41 @@ class TestSearchTypeFilter:
 
 class TestUnknownTypes:
     @pytest.mark.asyncio
-    async def test_unknown_type_saves_without_validation_error(self, mock_dl):
-        """AK4: type='custom_thing' (unknown) passes through without error or warning."""
+    @pytest.mark.parametrize("memory_type", ["custom_thing", "discovery", "feature", "bugfix"])
+    async def test_type_outside_write_taxonomy_is_rejected(self, mock_dl, memory_type):
+        """cognovis/open-brain#37: a type outside the write taxonomy stores nothing."""
+        with patch("open_brain.server.get_dl", return_value=mock_dl):
+            from open_brain.server import save_memory, update_memory
+            saved = json.loads(await save_memory(
+                text="Some custom memory",
+                type=memory_type,
+                provenance={"producer": "test-suite", "source_ref": "test-suite:test_domain_schemas"},
+            ))
+            updated = json.loads(await update_memory(id=7, type=memory_type))
+        assert saved["error"] == "invalid_memory_type"
+        assert updated["error"] == "invalid_memory_type"
+        mock_dl.save_memory.assert_not_called()
+        mock_dl.update_memory.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "memory_type",
+        ["goal", "curated_content", "transcript", "session_event", "learning", "session_summary", "decision", "note"],
+    )
+    async def test_type_inside_write_taxonomy_is_saved(self, mock_dl, memory_type):
+        """Consumer types and aliases (note -> journal) stay writable."""
         with (
             patch("open_brain.server.get_dl", return_value=mock_dl),
             patch("open_brain.server.classify_and_extract", new=AsyncMock(return_value={})),
             patch("open_brain.server._extract_entities", new=AsyncMock(return_value={})),
         ):
             from open_brain.server import save_memory
-            result = await save_memory(
-                text="Some custom memory",
-                type="custom_thing",
-                metadata={"foo": "bar"},
+            data = json.loads(await save_memory(
+                text="A consumer memory",
+                type=memory_type,
                 provenance={"producer": "test-suite", "source_ref": "test-suite:test_domain_schemas"},
-            )
-            data = json.loads(result)
-            assert data["id"] == 42
-            assert "warning" not in data
+            ))
+        assert data["id"] == 42
 
     @pytest.mark.asyncio
     async def test_none_type_saves_without_validation_error(self, mock_dl):

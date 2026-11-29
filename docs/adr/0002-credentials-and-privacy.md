@@ -64,6 +64,8 @@ When an extractor signals that ingested content likely contains PII (e.g. full e
 
 Content in `people-quarantine` is excluded from standard retrieval until the user explicitly reviews and approves migration to `people`. This prevents PII from leaking into general memory context without user review.
 
+**Implemented in cognovis/open-brain#37.** `save_memory` routes a memory whose metadata carries `contains_pii_hint: true` to the `people-quarantine` index. `search` (hybrid and browse), `search_by_concept`, `timeline` (window and anchor), `get_context` and the wake-up pack exclude rows in the `people-quarantine` index and rows whose `metadata.contains_pii_hint` is `true`.
+
 ### 3. E2E Encryption Keys (Matrix)
 
 Matrix E2E encryption keys are exported once during initial setup and stored as a 1Password secure note referenced by an op:// URI (e.g. `op://Personal/matrix/e2e-export`). Key rotation is performed manually:

@@ -67,8 +67,7 @@ input:
 - it sets or raises no epistemic label, `expected_use` or promotion authority.
 
 The Capture Router bypass for `type="session_summary"` keeps it unchanged.
-Transcript regeneration (`regenerate_summaries`) keeps the context of the rows
-it replaces. Historical rows are not backfilled. `ob learnings analyze` reads it for its
+Transcript regeneration (`regenerate_summaries`) was removed in cognovis/open-brain#37. Historical rows are not backfilled. `ob learnings analyze` reads it for its
 per-cluster distribution (`docs/features/session-learning-analysis.md`).
 
 ## Epistemic provenance (versioned)

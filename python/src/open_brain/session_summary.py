@@ -141,9 +141,8 @@ async def summarize_transcript_turns(
         source: Provenance marker (e.g. 'session-end-hook', 'session-close',
                 'transcript-backfill', or None for legacy).
         reason: SessionEnd reason string (e.g. 'stop'), or None.
-        bypass_dedup: When True, skip the dedup check — the caller (e.g.
-                      regenerate_summaries) handles deletion atomically via
-                      upsert_mode='replace' in save_memory.
+        bypass_dedup: When True, skip the dedup check; the caller handles
+                      replacement itself via upsert_mode='replace' in save_memory.
         execution_context: Caller-reported ``{model_id, harness}`` stored as
                       ``metadata.execution_context`` when given; it never
                       enters ``provenance``.
