@@ -8,7 +8,7 @@ from typing import Any
 
 import asyncpg  # type: ignore[import-untyped]
 
-from open_brain.data_layer.postgres import get_pool
+from open_brain.data_layer.postgres import get_pool, suppress_migrations
 
 REVIEW_KEY_PREFIX = "session-learning:v1:"
 LEARNING_REVIEW_DECISIONS: frozenset[str] = frozenset(
@@ -184,3 +184,39 @@ async def list_latest_session_learning_reviews(
             return {}
     records = [_row_to_record(row) for row in rows]
     return {record.review_key: record for record in records}
+
+
+async def list_latest_covered_obsolete_reviews(
+    *,
+    allow_missing_table: bool = False,
+) -> list[LearningReviewRecord]:
+    """Return review keys whose latest decision is covered_obsolete, newest first.
+
+    Superseded covered_obsolete rows drop out because the decision filter applies
+    after the latest row per key is chosen. Reads in a read-only transaction and
+    suppresses pool-start migrations, which would write.
+    """
+    suppress_migrations()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        try:
+            async with conn.transaction(isolation="repeatable_read", readonly=True):
+                rows = await conn.fetch(
+                    """
+                    SELECT latest.*
+                    FROM (
+                        SELECT DISTINCT ON (review_key)
+                               id, review_key, source_memory_ids, decision, reason,
+                               canonical_learning, reviewed_by, created_at
+                        FROM session_learning_reviews
+                        ORDER BY review_key, created_at DESC, id DESC
+                    ) latest
+                    WHERE latest.decision = 'covered_obsolete'
+                    ORDER BY latest.created_at DESC, latest.id DESC
+                    """
+                )
+        except asyncpg.UndefinedTableError:
+            if not allow_missing_table:
+                raise
+            return []
+    return [_row_to_record(row) for row in rows]

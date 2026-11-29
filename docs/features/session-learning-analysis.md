@@ -320,6 +320,66 @@ guarded polarity, comparison, and quantity evidence. If the current canonical
 learning changes materially or the comparison is ambiguous, the cluster remains active with
 `review_canonical_drift=true` and exposes the prior row as `stale_review`.
 
+## Possible Recurrence After `covered_obsolete`
+
+`covered_obsolete` claims that a newer enforced mechanism fixed a failure mode.
+When that failure recurs, the new source summary changes the exact review key, so
+the cluster returns to active review without its prior decision. A recurrence in a
+later, disjoint summary window shares no source IDs with the earlier review and
+may appear only as a held singleton.
+
+Every reviewable cluster and every held cluster therefore carries a read-only
+`prior_covered_obsolete` list. Analysis reads the latest row per review key and
+keeps only keys whose latest decision is `covered_obsolete`; a key later
+reclassified as `accept`, `dismiss` or `project_only` emits no hint. A prior row
+matches in one of two ways:
+
+- `source_overlap`: a supporting source memory ID of the cluster appears in the
+  prior row's `source_memory_ids`;
+- `lexical_snapshot`: no source overlap, but the cluster's canonical learning
+  matches the prior row's `canonical_learning` snapshot under the same
+  conservative paraphrase comparison that keeps reviewed clusters reviewed
+  (guarded polarity, comparison and quantity tokens).
+
+Source overlaps come first, then lexical matches, each newest decision first, at
+most three per cluster. A cluster that stays active although its own key has a
+`covered_obsolete` row (canonical drift or an identity conflict) lists that row as
+a `source_overlap` hint too.
+
+```json
+"prior_covered_obsolete": [
+  {
+    "review_key": "session-learning:v1:21617,26870",
+    "reason": "Receipt-bound ship now precedes finalize (cognovis/library#12).",
+    "canonical_learning": "Closed tracker state did not prove landed code.",
+    "created_at": "2026-07-15T12:00:00+00:00",
+    "match_kind": "source_overlap",
+    "timing_signal": "postdates_decision"
+  }
+]
+```
+
+`timing_signal` is `postdates_decision` when the newest source summary behind the
+cluster was created strictly after the review row, and
+`predates_decision_check_fix_date` otherwise. A backward cursor walk reaches
+summaries older than the decision; those describe the failure before its fix, not
+a recurrence after it.
+
+The hint is advisory. The cluster stays in its queue, nothing is suppressed, and
+no review row, memory, access counter or priority changes; no outcome is
+recorded automatically. The lookup runs in a repeatable-read, read-only
+transaction. When the caller allows a missing review ledger
+(`allow_missing_review_ledger=True`), a missing `session_learning_reviews` table
+yields no hints, as it yields no reviews. The terminal output shows each
+hint as `Possible recurrence after covered_obsolete (advisory; verify against the
+fix date on the retro issue): <review_key> [<match_kind>, <timing_signal>]`,
+followed by the fixed learning snapshot, its decision time and its reason.
+
+Name the fix's tracker reference in the `--reason` of every `covered_obsolete`
+review, such as `--reason "Receipt-bound ship now precedes finalize
+(cognovis/library#12)."`. The hint repeats that reason, so a reviewer can check the
+fix date on the hosted `retro` issue, where outcome adjudication stays.
+
 ## Source-Memory Boundary
 
 The session-summary and existing-learning queries run in read-only,

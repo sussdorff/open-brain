@@ -395,16 +395,16 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
         if evidence:
             lines.append(f"  Evidence: {'; '.join(str(value) for value in evidence)}")
 
+    def printable(value: object) -> str:
+        # Caller-reported text: escape control characters for the terminal.
+        return "".join(
+            char if char.isprintable() else repr(char)[1:-1] for char in str(value)
+        )
+
     def append_execution_context(cluster: dict[str, Any]) -> None:
         context = cluster.get("execution_context") or {}
         if not context:
             return
-
-        def printable(value: object) -> str:
-            # Caller-reported labels: escape control characters for the terminal.
-            return "".join(
-                char if char.isprintable() else repr(char)[1:-1] for char in str(value)
-            )
 
         def counts(key: str) -> str:
             return ", ".join(
@@ -416,6 +416,20 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
             "  Session execution context: "
             f"models {counts('by_model') or '-'}; harnesses {counts('by_harness') or '-'}"
         )
+
+    def append_prior_covered_obsolete(cluster: dict[str, Any]) -> None:
+        for hint in cluster.get("prior_covered_obsolete") or []:
+            lines.append(
+                "  Possible recurrence after covered_obsolete (advisory; verify "
+                "against the fix date on the retro issue): "
+                f"{printable(hint.get('review_key', '-'))} "
+                f"[{hint.get('match_kind', '-')}, {hint.get('timing_signal', '-')}]"
+            )
+            lines.append(
+                f"    Fixed learning: {printable(hint.get('canonical_learning', '-'))} @ "
+                f"{hint.get('created_at', '-')}"
+            )
+            lines.append(f"    Reason: {printable(hint.get('reason', '-'))}")
 
     counts = data.get("counts") or {}
     queues = data.get("queues") or {}
@@ -456,6 +470,7 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
                     "  Existing learning match: "
                     f"[{match.get('memory_id', '-')}] {match.get('content', '')}"
                 )
+            append_prior_covered_obsolete(cluster)
             if cluster.get("review_identity_conflict"):
                 lines.append(
                     "  Review identity conflict: multiple active clusters share this key"
@@ -506,6 +521,7 @@ def _render_learning_analysis(data: dict[str, Any]) -> str:
             )
             lines.append(f"  Sources: {source_ids or '-'}")
             append_execution_context(cluster)
+            append_prior_covered_obsolete(cluster)
             append_review_details(cluster)
 
     routed_sections = (

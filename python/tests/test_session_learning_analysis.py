@@ -1185,6 +1185,12 @@ async def test_analysis_extracts_all_kinds_but_clusters_only_valid_learnings() -
             new_callable=AsyncMock,
             return_value={},
         ),
+        patch.object(
+            analysis,
+            "list_latest_covered_obsolete_reviews",
+            new_callable=AsyncMock,
+            return_value=[],
+        ),
     ):
         report = await analysis.analyze_session_learnings(limit=50)
 
@@ -2377,3 +2383,427 @@ async def test_phase_specific_actions_from_same_invariant_reach_adjudication() -
             "Shared workflow vocabulary and merely non-contradictory actions are "
             "insufficient"
         ) in normalized_prompt
+
+
+# --- prior covered_obsolete recurrence hints (cognovis/open-brain#36) ---
+
+_FIXED_LEARNING = (
+    "Closed tracker state did not prove that the branch code had landed on main."
+)
+_FIXED_PARAPHRASE = (
+    "Closed tracker state did not prove that branch code had landed on main."
+)
+
+
+def _covered_obsolete(
+    review_key: str = "session-learning:v1:201,202",
+    *,
+    canonical_learning: str = _FIXED_LEARNING,
+    created_at: str = "2026-08-01T12:00:00+00:00",
+    review_id: int = 7,
+):
+    from open_brain.session_learning_reviews import (
+        LearningReviewRecord,
+        parse_review_key,
+    )
+
+    return LearningReviewRecord(
+        id=review_id,
+        review_key=review_key,
+        source_memory_ids=parse_review_key(review_key),
+        decision="covered_obsolete",
+        reason="Receipt-bound ship now precedes finalize (cognovis/library#12).",
+        canonical_learning=canonical_learning,
+        reviewed_by="oauth-user",
+        created_at=created_at,
+    )
+
+
+def _session(memory_id: int, created_at: str) -> analysis.SessionSummary:
+    return analysis.SessionSummary(
+        **{
+            **_summary(memory_id, session_ref=f"session-{memory_id}"),
+            "created_at": created_at,
+        }
+    )
+
+
+def _learning_clusters(
+    statements_by_source: dict[int, str],
+    *,
+    cluster_sources: list[int],
+    canonical_learning: str,
+) -> tuple[list[analysis.LearningCandidate], list[analysis.LearningCluster]]:
+    candidates = [
+        analysis.LearningCandidate.from_dict(
+            _candidate(f"{source}-1", source_memory_id=source, statement=statement)
+        )
+        for source, statement in statements_by_source.items()
+    ]
+    specs = [
+        {
+            "candidate_ids": [f"{source}-1" for source in cluster_sources],
+            "canonical_learning": canonical_learning,
+            "reason": "Same invariant",
+        }
+    ]
+    return candidates, analysis.build_learning_clusters(candidates, specs)
+
+
+def test_source_overlap_hint_keeps_cluster_active_with_postdating_timing() -> None:
+    candidates, clusters = _learning_clusters(
+        {202: "Unrelated wording one.", 305: "Unrelated wording two."},
+        cluster_sources=[202, 305],
+        canonical_learning="Tracker closure is not landing evidence.",
+    )
+    summaries = [
+        _session(202, "2026-07-20T09:00:00+00:00"),
+        _session(305, "2026-08-05T09:00:00+00:00"),
+    ]
+    prior = _covered_obsolete()
+
+    report = analysis.build_analysis_report(
+        summaries, candidates, clusters, covered_obsolete_reviews=[prior]
+    )
+
+    active = report["queues"]["reviewable_learning_clusters"]
+    assert len(active) == 1
+    assert report["queues"]["reviewed_learning_clusters"] == []
+    assert active[0]["prior_covered_obsolete"] == [
+        {
+            "review_key": prior.review_key,
+            "reason": prior.reason,
+            "canonical_learning": prior.canonical_learning,
+            "created_at": prior.created_at,
+            "match_kind": "source_overlap",
+            "timing_signal": "postdates_decision",
+        }
+    ]
+    assert report["write_side_effects"] is False
+
+
+def test_lexical_snapshot_hint_for_disjoint_cluster_and_held_singleton() -> None:
+    candidates, clusters = _learning_clusters(
+        {
+            401: _FIXED_PARAPHRASE,
+            402: _FIXED_PARAPHRASE,
+            403: _FIXED_PARAPHRASE,
+        },
+        cluster_sources=[401, 402],
+        canonical_learning=_FIXED_PARAPHRASE,
+    )
+    summaries = [
+        _session(401, "2026-08-10T09:00:00+00:00"),
+        _session(402, "2026-08-11T09:00:00+00:00"),
+        _session(403, "2026-08-12T09:00:00+00:00"),
+    ]
+
+    report = analysis.build_analysis_report(
+        summaries, candidates, clusters, covered_obsolete_reviews=[_covered_obsolete()]
+    )
+
+    active = report["queues"]["reviewable_learning_clusters"][0]
+    held = report["queues"]["held_learning_clusters"][0]
+    assert held["source_memory_ids"] == [403]
+    for payload in (active, held):
+        [hint] = payload["prior_covered_obsolete"]
+        assert hint["match_kind"] == "lexical_snapshot"
+        assert hint["timing_signal"] == "postdates_decision"
+        assert hint["review_key"] == "session-learning:v1:201,202"
+
+
+def test_lexical_snapshot_rejects_polarity_flip_and_unrelated_topics() -> None:
+    candidates, clusters = _learning_clusters(
+        {
+            501: "Closed tracker state did prove that the branch code had landed on main.",
+            502: "Use uv for every Python dependency installation in this repository.",
+        },
+        cluster_sources=[501],
+        canonical_learning=(
+            "Closed tracker state did prove that the branch code had landed on main."
+        ),
+    )
+
+    report = analysis.build_analysis_report(
+        [], candidates, clusters, covered_obsolete_reviews=[_covered_obsolete()]
+    )
+
+    held = report["queues"]["held_learning_clusters"]
+    assert len(held) == 2
+    for payload in held:
+        assert payload["prior_covered_obsolete"] == []
+
+
+def test_hints_are_capped_overlap_first_newest_first() -> None:
+    candidates, clusters = _learning_clusters(
+        {201: _FIXED_PARAPHRASE, 610: _FIXED_PARAPHRASE},
+        cluster_sources=[201, 610],
+        canonical_learning=_FIXED_PARAPHRASE,
+    )
+    priors = [
+        _covered_obsolete(
+            f"session-learning:v1:{700 + index},{800 + index}",
+            created_at=f"2026-08-0{index + 1}T00:00:00+00:00",
+            review_id=index + 10,
+        )
+        for index in reversed(range(4))
+    ]
+    overlap = _covered_obsolete(
+        "session-learning:v1:201,999", created_at="2026-07-01T00:00:00+00:00"
+    )
+
+    report = analysis.build_analysis_report(
+        [], candidates, clusters, covered_obsolete_reviews=[*priors, overlap]
+    )
+
+    hints = report["queues"]["reviewable_learning_clusters"][0]["prior_covered_obsolete"]
+    assert len(hints) == analysis.MAX_PRIOR_COVERED_OBSOLETE_HINTS == 3
+    assert hints[0]["review_key"] == overlap.review_key
+    assert hints[0]["match_kind"] == "source_overlap"
+    assert [hint["review_key"] for hint in hints[1:]] == [
+        "session-learning:v1:703,803",
+        "session-learning:v1:702,802",
+    ]
+
+
+def test_overlaps_beyond_the_cap_keep_the_newest_and_drop_lexical() -> None:
+    candidates, clusters = _learning_clusters(
+        {201: _FIXED_PARAPHRASE, 610: _FIXED_PARAPHRASE},
+        cluster_sources=[201, 610],
+        canonical_learning=_FIXED_PARAPHRASE,
+    )
+    lexical = _covered_obsolete(
+        "session-learning:v1:700,800", created_at="2026-09-01T00:00:00+00:00"
+    )
+    overlaps = [
+        _covered_obsolete(
+            f"session-learning:v1:201,{900 + index}",
+            created_at=f"2026-08-0{4 - index}T00:00:00+00:00",
+        )
+        for index in range(4)
+    ]
+
+    report = analysis.build_analysis_report(
+        [], candidates, clusters, covered_obsolete_reviews=[lexical, *overlaps]
+    )
+
+    hints = report["queues"]["reviewable_learning_clusters"][0]["prior_covered_obsolete"]
+    assert [hint["review_key"] for hint in hints] == [
+        "session-learning:v1:201,900",
+        "session-learning:v1:201,901",
+        "session-learning:v1:201,902",
+    ]
+
+
+def test_reviewed_cluster_carries_no_recurrence_hint_from_its_own_review() -> None:
+    candidates, clusters = _learning_clusters(
+        {201: _FIXED_LEARNING, 202: _FIXED_LEARNING},
+        cluster_sources=[201, 202],
+        canonical_learning=_FIXED_LEARNING,
+    )
+    own = _covered_obsolete()
+
+    report = analysis.build_analysis_report(
+        [], candidates, clusters, {own.review_key: own}, covered_obsolete_reviews=[own]
+    )
+
+    [reviewed] = report["queues"]["reviewed_learning_clusters"]
+    assert reviewed["review"]["decision"] == "covered_obsolete"
+    assert "prior_covered_obsolete" not in reviewed
+    assert report["queues"]["reviewable_learning_clusters"] == []
+
+
+def test_active_cluster_with_drifted_own_review_keeps_overlap_hint() -> None:
+    candidates, clusters = _learning_clusters(
+        {201: "Wording one.", 202: "Wording two."},
+        cluster_sources=[201, 202],
+        canonical_learning="Something materially different from the snapshot here.",
+    )
+
+    report = analysis.build_analysis_report(
+        [],
+        candidates,
+        clusters,
+        {"session-learning:v1:201,202": _covered_obsolete()},
+        covered_obsolete_reviews=[_covered_obsolete()],
+    )
+
+    stale = report["queues"]["reviewable_learning_clusters"][0]
+    assert stale["stale_review"]["decision"] == "covered_obsolete"
+    [hint] = stale["prior_covered_obsolete"]
+    assert hint["review_key"] == "session-learning:v1:201,202"
+    assert hint["match_kind"] == "source_overlap"
+
+
+@pytest.mark.parametrize(
+    ("source_created_at", "expected"),
+    [
+        ("2026-08-01T12:00:01+00:00", "postdates_decision"),
+        ("2026-08-01T12:00:00+00:00", "predates_decision_check_fix_date"),
+        ("2026-08-01T14:00:00+02:00", "predates_decision_check_fix_date"),
+        ("2026-06-01T08:00:00+02:00", "predates_decision_check_fix_date"),
+    ],
+)
+def test_timing_signal_compares_newest_source_with_decision(
+    source_created_at: str, expected: str
+) -> None:
+    candidates, clusters = _learning_clusters(
+        {202: "Wording one.", 330: "Wording two."},
+        cluster_sources=[202, 330],
+        canonical_learning="Tracker closure is not landing evidence.",
+    )
+    summaries = [
+        _session(202, "2026-05-01T00:00:00+00:00"),
+        _session(330, source_created_at),
+    ]
+
+    report = analysis.build_analysis_report(
+        summaries, candidates, clusters, covered_obsolete_reviews=[_covered_obsolete()]
+    )
+
+    [hint] = report["queues"]["reviewable_learning_clusters"][0]["prior_covered_obsolete"]
+    assert hint["timing_signal"] == expected
+
+
+def test_recurrence_hint_renders_as_advisory_in_terminal_output() -> None:
+    import open_brain.cli.main as cli_main
+
+    candidates, clusters = _learning_clusters(
+        {202: "Wording one.", 305: "Wording two.", 403: _FIXED_PARAPHRASE},
+        cluster_sources=[202, 305],
+        canonical_learning="Tracker closure is not landing evidence.",
+    )
+    summaries = [
+        _session(202, "2026-07-20T09:00:00+00:00"),
+        _session(305, "2026-08-05T09:00:00+00:00"),
+        _session(403, "2026-07-02T09:00:00+00:00"),
+    ]
+
+    report = analysis.build_analysis_report(
+        summaries, candidates, clusters, covered_obsolete_reviews=[_covered_obsolete()]
+    )
+    text = cli_main._render_learning_analysis(report)
+
+    assert (
+        "  Possible recurrence after covered_obsolete (advisory; verify against "
+        "the fix date on the retro issue): session-learning:v1:201,202 "
+        "[source_overlap, postdates_decision]"
+    ) in text
+    assert "[lexical_snapshot, predates_decision_check_fix_date]" in text
+    assert "    Reason: Receipt-bound ship now precedes finalize" in text
+    held = json.loads(json.dumps(report))["queues"]["held_learning_clusters"]
+    assert held[0]["prior_covered_obsolete"][0]["match_kind"] == "lexical_snapshot"
+
+    held[0]["prior_covered_obsolete"][0]["reason"] = "Fixed.\x1b[2J"
+    escaped = cli_main._render_learning_analysis({"queues": {"held_learning_clusters": held}})
+    assert "    Reason: Fixed.\\x1b[2J" in escaped
+    assert "\x1b" not in escaped
+
+
+def _read_only_pool(conn: AsyncMock) -> MagicMock:
+    transaction = MagicMock()
+    transaction.__aenter__ = AsyncMock(return_value=None)
+    transaction.__aexit__ = AsyncMock(return_value=None)
+    conn.transaction = MagicMock(return_value=transaction)
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    pool = MagicMock()
+    pool.acquire = acquire
+    return pool
+
+
+@pytest.mark.asyncio
+async def test_covered_obsolete_lookup_takes_latest_row_per_key_read_only() -> None:
+    from open_brain import session_learning_reviews as reviews
+
+    latest_covered = _covered_obsolete("session-learning:v1:201,202")
+    conn = AsyncMock()
+    conn.fetch.return_value = [vars(latest_covered)]
+    pool = _read_only_pool(conn)
+
+    with (
+        patch.object(reviews, "get_pool", new_callable=AsyncMock, return_value=pool),
+        patch.object(reviews, "suppress_migrations") as suppress,
+    ):
+        records = await reviews.list_latest_covered_obsolete_reviews()
+
+    suppress.assert_called_once_with()
+
+    conn.transaction.assert_called_once_with(isolation="repeatable_read", readonly=True)
+    query = " ".join(conn.fetch.await_args.args[0].lower().split())
+    inner, _, outer = query.partition(") latest")
+    assert "distinct on (review_key)" in inner
+    assert "order by review_key, created_at desc, id desc" in inner
+    assert "decision" not in inner.split("from session_learning_reviews", 1)[1]
+    assert "where latest.decision = 'covered_obsolete'" in outer
+    for verb in ("insert ", "update ", "delete ", "access_count", "priority"):
+        assert verb not in query
+    assert records == [latest_covered]
+
+
+@pytest.mark.asyncio
+async def test_covered_obsolete_lookup_degrades_when_table_is_missing() -> None:
+    import asyncpg
+
+    from open_brain import session_learning_reviews as reviews
+
+    conn = AsyncMock()
+    conn.fetch.side_effect = asyncpg.UndefinedTableError("missing review ledger")
+    pool = _read_only_pool(conn)
+
+    with patch.object(reviews, "get_pool", new_callable=AsyncMock, return_value=pool):
+        assert (
+            await reviews.list_latest_covered_obsolete_reviews(allow_missing_table=True)
+            == []
+        )
+        with pytest.raises(asyncpg.UndefinedTableError):
+            await reviews.list_latest_covered_obsolete_reviews()
+
+
+@pytest.mark.asyncio
+async def test_analyzer_passes_covered_obsolete_rows_and_missing_ledger_flag() -> None:
+    candidates, clusters = _learning_clusters(
+        {202: "Wording one.", 305: "Wording two."},
+        cluster_sources=[202, 305],
+        canonical_learning="Tracker closure is not landing evidence.",
+    )
+    summaries = [
+        _session(202, "2026-07-20T09:00:00+00:00"),
+        _session(305, "2026-08-05T09:00:00+00:00"),
+    ]
+    with (
+        patch.object(
+            analysis, "fetch_session_summaries", new_callable=AsyncMock, return_value=summaries
+        ),
+        patch.object(
+            analysis, "_extract_candidates", new_callable=AsyncMock, return_value=candidates
+        ),
+        patch.object(
+            analysis, "_cluster_candidates", new_callable=AsyncMock, return_value=clusters
+        ),
+        patch.object(
+            analysis,
+            "list_latest_session_learning_reviews",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch.object(
+            analysis,
+            "list_latest_covered_obsolete_reviews",
+            new_callable=AsyncMock,
+            return_value=[_covered_obsolete()],
+        ) as covered,
+        patch.object(
+            analysis, "find_existing_learning_matches", new_callable=AsyncMock, return_value={}
+        ),
+    ):
+        report = await analysis.analyze_session_learnings(
+            limit=50, allow_missing_review_ledger=True
+        )
+
+    covered.assert_awaited_once_with(allow_missing_table=True)
+    [hint] = report["queues"]["reviewable_learning_clusters"][0]["prior_covered_obsolete"]
+    assert hint["match_kind"] == "source_overlap"

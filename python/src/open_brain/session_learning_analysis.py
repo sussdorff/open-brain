@@ -24,6 +24,7 @@ from open_brain.data_layer.postgres import get_pool, suppress_migrations
 from open_brain.session_learning_reviews import (
     LearningReviewRecord,
     build_review_key,
+    list_latest_covered_obsolete_reviews,
     list_latest_session_learning_reviews,
 )
 from open_brain.utils import parse_llm_json
@@ -33,6 +34,7 @@ MAX_SUMMARY_LIMIT = 200
 EXTRACTION_BATCH_SIZE = 10
 MAX_SUMMARY_CHARS = 6000
 MAX_EXISTING_LEARNING_MATCHES = 3
+MAX_PRIOR_COVERED_OBSOLETE_HINTS = 3
 RECONCILIATION_SIMILARITY_THRESHOLD = 0.78
 MAX_RECONCILIATION_PAIRS = 100
 CANONICAL_PARAPHRASE_CONTAINMENT_THRESHOLD = 0.80
@@ -2089,15 +2091,69 @@ def _execution_context_distribution(
     }
 
 
+def _prior_covered_obsolete_hints(
+    cluster: LearningCluster,
+    covered_obsolete_reviews: list[LearningReviewRecord],
+    summaries_by_id: dict[int, SessionSummary],
+) -> list[dict[str, Any]]:
+    """Advisory, read-only hints that a covered_obsolete failure mode may recur.
+
+    Source overlap ranks before a lexical match of the review's canonical-learning
+    snapshot; each kind keeps the ledger's newest-first order and holds at most
+    the cap.
+    """
+    source_ids = set(cluster.source_memory_ids)
+    cap = MAX_PRIOR_COVERED_OBSOLETE_HINTS
+    overlap: list[tuple[LearningReviewRecord, str]] = []
+    lexical: list[tuple[LearningReviewRecord, str]] = []
+    for review in covered_obsolete_reviews:
+        if len(overlap) == cap:
+            break
+        if source_ids.intersection(review.source_memory_ids):
+            overlap.append((review, "source_overlap"))
+        elif len(lexical) < cap and _canonical_learnings_equivalent(
+            review.canonical_learning, cluster.canonical_learning
+        ):
+            lexical.append((review, "lexical_snapshot"))
+    source_times = [
+        datetime.fromisoformat(summaries_by_id[memory_id].created_at)
+        for memory_id in source_ids
+        if memory_id in summaries_by_id
+    ]
+    newest_source = max(source_times, default=None)
+    hints: list[dict[str, Any]] = []
+    for review, match_kind in (overlap + lexical)[:cap]:
+        postdates = newest_source is not None and newest_source > datetime.fromisoformat(
+            review.created_at
+        )
+        hints.append(
+            {
+                "review_key": review.review_key,
+                "reason": review.reason,
+                "canonical_learning": review.canonical_learning,
+                "created_at": review.created_at,
+                "match_kind": match_kind,
+                "timing_signal": (
+                    "postdates_decision"
+                    if postdates
+                    else "predates_decision_check_fix_date"
+                ),
+            }
+        )
+    return hints
+
+
 def build_analysis_report(
     summaries: list[SessionSummary],
     candidates: list[LearningCandidate],
     clusters: list[LearningCluster],
     reviews: dict[str, LearningReviewRecord] | None = None,
     existing_learning_matches: dict[str, list[dict[str, Any]]] | None = None,
+    covered_obsolete_reviews: list[LearningReviewRecord] | None = None,
 ) -> dict[str, Any]:
     """Partition analysis results into explicit operator review queues."""
     reviews = reviews or {}
+    covered_obsolete_reviews = covered_obsolete_reviews or []
     existing_learning_matches = existing_learning_matches or {}
     summaries_by_id = {summary.id: summary for summary in summaries}
     reviewable_key_counts = Counter(
@@ -2124,6 +2180,9 @@ def build_analysis_report(
         )
         payload["execution_context"] = _execution_context_distribution(
             cluster.source_memory_ids, summaries_by_id
+        )
+        payload["prior_covered_obsolete"] = _prior_covered_obsolete_hints(
+            cluster, covered_obsolete_reviews, summaries_by_id
         )
         queues["held_learning_clusters"].append(payload)
 
@@ -2160,6 +2219,9 @@ def build_analysis_report(
             payload["review"] = review.to_dict()
             queues["reviewed_learning_clusters"].append(payload)
         else:
+            payload["prior_covered_obsolete"] = _prior_covered_obsolete_hints(
+                cluster, covered_obsolete_reviews, summaries_by_id
+            )
             if review is not None:
                 if identity_conflict:
                     payload["conflicting_review"] = review.to_dict()
@@ -2234,8 +2296,12 @@ async def analyze_session_learnings(
             reviews = await list_latest_session_learning_reviews(
                 review_keys, allow_missing_table=True
             )
+            covered_obsolete = await list_latest_covered_obsolete_reviews(
+                allow_missing_table=True
+            )
         else:
             reviews = await list_latest_session_learning_reviews(review_keys)
+            covered_obsolete = await list_latest_covered_obsolete_reviews()
         existing_matches = await find_existing_learning_matches(clusters)
         report = build_analysis_report(
             summaries,
@@ -2243,6 +2309,7 @@ async def analyze_session_learnings(
             clusters,
             reviews,
             existing_matches,
+            covered_obsolete,
         )
     report["cursor"] = cursor
     report["next_cursor"] = (
