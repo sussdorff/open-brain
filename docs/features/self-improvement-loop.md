@@ -98,8 +98,8 @@ Call `generate_evolution_suggestion(days_back=7)` to propose exactly one behavio
 
 **Decision logic:**
 
-1. **Rate limit** — Only generate one suggestion per 7 days. Returns `null` if a suggestion was already made in the last 7 days.
-2. **30-day rejection suppression** — If a briefing type was rejected (not approved) within the last 30 days, do NOT re-propose it. This prevents nagging the user about the same briefing type.
+1. **Rate limit** — Only generate one suggestion per 7 days per `project` (all projects together when no project is given). Returns `null` if a suggestion was already made in that scope in the last 7 days.
+2. **30-day rejection suppression** — If a briefing type was rejected (`approved=false`) within the last 30 days in the same `project` scope, do NOT re-propose it. Approvals suppress nothing. This prevents nagging the user about the same briefing type.
 3. **Strategy**:
    - If ANY type has **< 30% response rate** → Propose removing the **lowest-engagement type**
    - If ALL types have **≥ 30% response rate** → Propose **expanding the highest-engagement type** (add more details, increase frequency, etc.)
@@ -118,7 +118,7 @@ Call `log_evolution_approval(suggestion_id, approved=True/False, briefing_type="
 await log_evolution_approval(
     suggestion_id=42,
     approved=True,
-    briefing_type="decay_warnings"  # Enables 30-day suppression for future suggestions
+    briefing_type="decay_warnings"  # Recorded only; an approval suppresses nothing
 )
 
 # User rejected expansion of action_items
@@ -144,13 +144,13 @@ Now
   │
   ├─ Suggestion made 3 days ago ─ CANNOT propose (rate limit)
   │
-  ├─ Type rejected 25 days ago ─ CAN propose (outside 30-day window)
+  ├─ Type rejected 35 days ago ─ CAN propose (outside 30-day window)
   │
   └─ Type rejected 5 days ago ─ CANNOT propose (within 30-day suppression)
 ```
 
-- **7-day rate limit** — At most one suggestion per 7 days, globally
-- **30-day rejection suppression** — If a specific briefing_type is rejected, do not re-suggest it for 30 days
+- **7-day rate limit** — At most one suggestion per 7 days per `project` (all projects together when no project is given)
+- **30-day rejection suppression** — If a specific briefing_type is rejected (`approved=false`), do not re-suggest it for 30 days; approvals suppress nothing
 
 ### Evolution History
 
@@ -208,10 +208,13 @@ analyze_briefing_engagement() → computes response rates
 generate_evolution_suggestion() → proposes removal of "decay_warnings"
         │
         ▼
-log_evolution_approval(approved=True) → stores approval
+log_evolution_approval(suggestion_id=42, approved=False,
+                       briefing_type="decay_warnings", project=<same project>) → stores rejection
         │
         ▼
-Next week's analysis excludes "decay_warnings" from proposal (30-day suppression)
+Next week's analysis for that project excludes "decay_warnings" from proposal
+(30-day rejection suppression; approved=True or a rejection without briefing_type
+suppresses nothing)
 ```
 
 ### With save_memory and search_memory
@@ -271,7 +274,7 @@ This is a **soft validation** — the server does not reject saves that lack the
 
 ### Rate Limit: One Per 7 Days
 
-The suggestion generator enforces a global rate limit: at most **one suggestion per 7 days** across all projects and briefing types. This prevents proposal fatigue:
+The suggestion generator enforces a rate limit scoped by `project`: at most **one suggestion per 7 days** per project across all briefing types (a call without a project counts suggestions of all projects). This prevents proposal fatigue:
 
 ```python
 # Day 1: Suggestion generated

@@ -1,9 +1,8 @@
-"""Materialization of triage actions: promote to files, hand off scaffolds, archive."""
+"""Materialization of triage actions: hand off promotes and scaffolds, archive."""
 
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from open_brain.data_layer.interface import (
     MaterializeActionResult,
@@ -15,74 +14,27 @@ from open_brain.data_layer.interface import (
 logger = logging.getLogger(__name__)
 
 
-def _resolve_promote_path(memory: Memory) -> Path:
-    """Resolve the file path to write a promoted memory.
+PROMOTE_HANDOFF_DETAIL = (
+    "Delegated: open-brain writes no file for memory {memory_id}. Carry it into "
+    "a repository file through a reviewed pull request; raising its authority "
+    "takes a memory-promotion.v1 ledger event via `promote_memory_authority`."
+)
 
-    Priority:
-    1. memory.metadata["materialize_path"] if set
-    2. ~/.claude/projects/<project>/MEMORY.md based on memory.project (index_id → project)
-    3. Fallback: ~/.claude/projects/general/MEMORY.md
+
+def materialize_promote(memory: Memory) -> MaterializeActionResult:
+    """Hand a promote-action memory off to the reviewed promotion routes.
+
+    open-brain writes no host file. Memory text is untrusted data, and
+    actor-authored ``metadata.materialize_path`` names no write target. A
+    reviewer carries the memory into a repository file through a pull request;
+    authority moves only through the ``memory-promotion.v1`` ledger.
     """
-    if memory.metadata.get("materialize_path"):
-        return Path(memory.metadata["materialize_path"]).expanduser()
-
-    # Derive project name from index — not directly available on Memory, so we use a
-    # generic path. Callers that know the project name can pass it via materialize_path.
-    projects_dir = Path("~/.claude/projects").expanduser()
-    return projects_dir / "general" / "MEMORY.md"
-
-
-def _resolve_promote_path_for_project(memory: Memory, project: str | None) -> Path:
-    """Resolve promote path with optional project name override."""
-    if memory.metadata.get("materialize_path"):
-        return Path(memory.metadata["materialize_path"]).expanduser()
-
-    if project:
-        safe = project.replace("/", "-").replace(" ", "-")
-        return Path(f"~/.claude/projects/{safe}/MEMORY.md").expanduser()
-
-    return Path("~/.claude/projects/general/MEMORY.md").expanduser()
-
-
-def materialize_promote(memory: Memory, project: str | None = None) -> MaterializeActionResult:
-    """Write memory content to the appropriate standards/MEMORY.md file."""
-    path = _resolve_promote_path_for_project(memory, project)
-    title = memory.title or f"Memory {memory.id}"
-    content = memory.content or memory.narrative or ""
-    section = f"\n## Memory: {title}\n{content}\n"
-
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Idempotency check: skip if section already present
-        if path.exists():
-            existing = path.read_text(encoding="utf-8")
-            if f"## Memory: {title}" in existing:
-                return MaterializeActionResult(
-                    memory_id=memory.id,
-                    action="promote",
-                    success=True,
-                    detail=f"Already present in {path} (idempotent)",
-                )
-
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(section)
-
-        logger.info("Promoted memory %d to %s", memory.id, path)
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="promote",
-            success=True,
-            detail=f"Written to {path}",
-        )
-    except OSError as err:
-        logger.error("Failed to promote memory %d: %s", memory.id, err)
-        return MaterializeActionResult(
-            memory_id=memory.id,
-            action="promote",
-            success=False,
-            detail=f"Write failed: {err}",
-        )
+    return MaterializeActionResult(
+        memory_id=memory.id,
+        action="promote",
+        success=True,
+        detail=PROMOTE_HANDOFF_DETAIL.format(memory_id=memory.id),
+    )
 
 
 SCAFFOLD_HANDOFF_DETAIL = (
@@ -160,7 +112,6 @@ async def execute_triage_actions(
     actions: list[TriageAction],
     memories_by_id: dict[int, Memory],
     archive_fn,  # async (memory_id: int, priority: float) -> None
-    project_by_index_id: dict[int, str] | None = None,
 ) -> list[MaterializeActionResult]:
     """Execute a list of triage actions and return results.
 
@@ -168,7 +119,6 @@ async def execute_triage_actions(
         actions: Triage actions to execute.
         memories_by_id: Mapping from memory_id to Memory object.
         archive_fn: Async function to update memory priority.
-        project_by_index_id: Optional mapping from index_id to project name.
     """
     results: list[MaterializeActionResult] = []
 
@@ -185,10 +135,6 @@ async def execute_triage_actions(
             )
             continue
 
-        project: str | None = None
-        if project_by_index_id and memory.index_id in project_by_index_id:
-            project = project_by_index_id[memory.index_id]
-
         match action.action:
             case "keep":
                 results.append(
@@ -200,7 +146,7 @@ async def execute_triage_actions(
                     )
                 )
             case "promote":
-                results.append(materialize_promote(memory, project))
+                results.append(materialize_promote(memory))
             case "scaffold":
                 results.append(materialize_scaffold(memory))
             case "archive":

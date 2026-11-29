@@ -42,7 +42,7 @@ Unknown or absent attestation stays evidence-only.
 | Work object | Validated kind/id. When kind is `project` and a server query also names a project, mismatch is rejected. |
 | Retrieval units | Produced memory units require `memory` in `retrieval_units`; otherwise they are filtered out. |
 | Authoritative source | Exact `unit_kind` declaration required; no first-entry fallback or fabricated source. Caller-authored `source` strings are descriptive only — reserved `user-confirmed-` / `server-issued-` namespaces are rejected on the caller parse/schema path. Profiles may still declare server-constructed sources without passing through the caller parser. Duplicate `unit_kind` declarations are rejected. |
-| Permissions | `read` must be true. High-authority permission alone cannot elevate until `.5`. |
+| Permissions | `read` must be true. High-authority permission alone never elevates; elevation also needs a current accepted `memory-promotion.v1` ledger event (see High authority status). |
 | Provenance requirements | Global floor: HA labels only `{observed,confirmed}`; instruction expected use and promotion audit required; `{disputed,superseded,inferred,generated}` always excluded. Callers may tighten, never relax (rejected). |
 | Compiled-context candidates | Exact per-section influence caps; `require_promotion` enforced; unknown sections fail closed to evidence. |
 | Write-back contract | Optional `save_memory(retrieval_contract=...)` path: contract must allow write-back, require/receive a public `.2` proposal when configured, and allow the proposal expected use. Omitted contract preserves current write behavior. |

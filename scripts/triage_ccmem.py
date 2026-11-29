@@ -536,9 +536,11 @@ async def main() -> None:
             succeeded = sum(1 for r in results if r.success)
             failed = len(results) - succeeded
             print(f"Materialized {succeeded}/{len(results)} actions" + (f" ({failed} failed)" if failed else ""))
+            # Print every detail: promote and scaffold succeed as handoffs the
+            # operator still has to carry out (reviewed PR, ledger, hosted issue).
             for r in results:
-                if not r.success:
-                    print(f"  [FAIL] memory_id={r.memory_id} action={r.action}: {r.detail}")
+                status = "OK" if r.success else "FAIL"
+                print(f"  [{status}] memory_id={r.memory_id} action={r.action}: {r.detail}")
         elif EXECUTE and non_keep == 0:
             print("\nNothing to materialize (all actions are 'keep').")
         else:

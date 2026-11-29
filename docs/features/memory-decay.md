@@ -185,14 +185,17 @@ The typical workflow:
 Weekly Briefing (Friday)
   ├─ decay_warnings section: 5 memories stale 30+ days
   │
-  └─ User reviews and acts:
-       ├─ "Keep" → no action (stays decayed, will be re-accessed or archived later)
-       ├─ "Promote" → triage_memories(action="promote") → memory gets priority boosted to 1.0
-       ├─ "Archive" → triage_memories(action="archive") → memory marked archived
-       └─ "Merge" → triage_memories(action="merge_with", target_id=X) → consolidate
+  └─ User reviews a staged triage action and runs materialize_memories:
+       ├─ "keep" → no-op (stays decayed, will be re-accessed or archived later)
+       ├─ "promote" → returns a handoff; writes no file and changes no priority.
+       │              A reviewed repository pull request carries the memory;
+       │              authority moves only via memory-promotion.v1
+       ├─ "archive" → priority set to 0.1, which raises a memory that decayed below 0.1
+       │              (critical/high and canonical entities skipped)
+       └─ "merge" → delegated to refine_memories
 ```
 
-Decay alone does **not** delete or hide memories — it only adjusts priority. Archival is a separate triage action.
+Decay alone does **not** delete or hide memories — it only adjusts priority. Archival is a separate triage action that sets priority to 0.1 and deletes nothing.
 
 ### With run_lifecycle_pipeline
 

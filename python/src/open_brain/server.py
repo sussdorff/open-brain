@@ -1799,7 +1799,10 @@ async def set_lifecycle_action_state(
 
 @mcp.tool(
     description="Execute materialization for triage actions. "
-    "promote→writes to ~/.claude/projects/<project>/MEMORY.md. "
+    "promote→returns a handoff naming the memory ID and writes no file: not "
+    "~/.claude/projects/<project>/MEMORY.md and no path from metadata.materialize_path; "
+    "a reviewed repository pull request carries the memory, and authority moves only "
+    "through the memory-promotion.v1 ledger (promote_memory_authority). "
     "scaffold→creates nothing; the caller creates a hosted issue with `ccore tracker create`. "
     "archive→sets memory priority to 0.1. "
     "merge→delegates to refine_memories. "

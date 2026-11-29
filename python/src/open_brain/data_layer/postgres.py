@@ -3469,18 +3469,8 @@ class PostgresDataLayer:
                 f"SELECT * FROM memories WHERE id IN ({placeholders})",
                 *memory_ids,
             )
-            # Also fetch project names for index_ids
-            index_ids = list({row["index_id"] for row in rows if row["index_id"]})
-            project_rows = []
-            if index_ids:
-                idx_placeholders = ", ".join(f"${i+1}" for i in range(len(index_ids)))
-                project_rows = await conn.fetch(
-                    f"SELECT id, name FROM memory_indexes WHERE id IN ({idx_placeholders})",
-                    *index_ids,
-                )
 
         memories_by_id = {_row_to_memory(r).id: _row_to_memory(r) for r in rows}
-        project_by_index_id = {r["id"]: r["name"] for r in project_rows}
 
         async def _archive_fn(memory_id: int, priority: float) -> None:
             pool_ = await get_pool()
@@ -3508,7 +3498,6 @@ class PostgresDataLayer:
                 params.triage_actions,
                 memories_by_id,
                 _archive_fn,
-                project_by_index_id,
             )
 
         succeeded = sum(1 for r in results if r.success)

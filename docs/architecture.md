@@ -118,12 +118,12 @@ Memories flow through a defined lifecycle from creation to long-term storage:
               └──────────┘
                     │
                     ▼
-              ┌──────────────┐  Write to persistent targets:
- Materialize─►│ MEMORY.md    │  - Project memory files
-              │ issue handoff│  - Hosted issue (caller runs ccore tracker)
-              │ standards    │  - Coding standards
-              │ skills       │  - Agent skills
-              └──────────────┘
+              ┌───────────────┐  Writes no file:
+ Materialize─►│ promote       │  - Handoff: reviewed repository PR,
+              │   handoff     │    authority via memory-promotion.v1
+              │ issue handoff │  - Hosted issue (caller runs ccore tracker)
+              │ archive       │  - Priority set to 0.1
+              └───────────────┘
 ```
 
 ### Stage Details
@@ -136,7 +136,7 @@ Memories flow through a defined lifecycle from creation to long-term storage:
 | **Refine** | `refine_memories` | Automatic | LLM finds duplicates, merges similar, adjusts priority. Rule-based. |
 | **Decay** | `decay_memories` / `run_lifecycle_pipeline` (Step 0) | Automatic | Reduce priority of stale memories using importance-class multipliers (critical=no decay, high=0.5×, medium=1.0×, low=2.0×). Access-count damping: effective rate ÷ (1 + access_count × 0.1). Boost frequently accessed memories. Recall-triggered decay fires on `search()` if `last_decay_at` > 24 h. Critical/high memories protected from pruning. |
 | **Triage** | `triage_memories` / `run_lifecycle_pipeline` | Staging-only | LLM classifies eligible memories and stores one proposal per `(memory_id, policy_version)`. Repeated non-dry runs skip memories already classified by the active policy; failed classifications are re-reserved with a new ownership token. Dry runs re-preview the full eligible scope without writing or populating the queue. Incomplete owned reservations fail immediately. `list_lifecycle_actions` and `set_lifecycle_action_state` expose review outcomes without executing proposals. |
-| **Materialize** | `materialize_memories` | Semi-auto | Writes approved triage actions to their targets (files, issues, etc.). |
+| **Materialize** | `materialize_memories` | Semi-auto | Executes approved triage actions without writing host files: `promote` and `scaffold` return handoffs (a reviewed repository pull request or the `memory-promotion.v1` ledger; a hosted issue via `ccore tracker create`), `archive` sets priority to 0.1, `merge` delegates to `refine_memories`, `keep` is a no-op. `metadata.materialize_path` is ignored. |
 
 ## Capture Router
 
@@ -227,7 +227,7 @@ OAuth tokens include scopes that determine which MCP tools are available:
 
 - **`memory` scope** — Core memory operations (search, save, timeline, etc.)
 - **`evolution` scope** — Self-improvement loop tools (briefing analysis, suggestions, approvals)
-- **`admin` scope** — (Reserved for future admin/maintenance tools)
+- **`admin` scope** — Administrative tools such as `promote_memory_authority` (also requires `PROMOTION_ADMIN_USERS` membership; API keys and URL tokens never receive it; see `docs/standards/memory-promotion.md`)
 
 The MCP server implements two-layer scope enforcement:
 
@@ -334,8 +334,9 @@ Read-time consumers declare `retrieval-contract.v1` (see
 evidence/context from high-authority influence (`identity`, `constraint`,
 `policy`, `system_instruction`).
 
-- High authority is intentionally disabled until `open-brain-ekn.5` supplies a
-  server-issued promotion ledger. Actor-authored promotion metadata and Judge
+- High authority requires a current accepted event in the server-issued
+  `memory-promotion.v1` ledger (`docs/standards/memory-promotion.md`, active).
+  Actor-authored promotion metadata and Judge
   `ALLOW` are never read-time promotion sources.
 - MCP `search`, `get_context`, and `get_wake_up_pack` accept an optional
   `retrieval_contract`. When omitted, the constrained compatibility profile

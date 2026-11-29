@@ -22,6 +22,7 @@ from open_brain.data_layer.interface import (
     TriageResult,
 )
 from open_brain.data_layer.materialize import (
+    PROMOTE_HANDOFF_DETAIL,
     execute_triage_actions,
     materialize_archive,
     materialize_promote,
@@ -308,69 +309,80 @@ class TestMemoryTypes:
 
 
 class TestMaterializePromote:
-    def test_promote_writes_to_file(self, tmp_path):
-        """promote action appends memory content to the target file."""
+    def test_promote_ignores_materialize_path_and_writes_nothing(self, tmp_path):
+        """promote hands off; a metadata.materialize_path is never created."""
+        target = tmp_path / "nested" / "MEMORY.md"
         memory = _make_memory(1, "learning", title="Test Title", content="Test content here")
-        memory.metadata["materialize_path"] = str(tmp_path / "MEMORY.md")
-
-        result = materialize_promote(memory)
-
-        assert result.success is True
-        assert result.action == "promote"
-        written = (tmp_path / "MEMORY.md").read_text()
-        assert "## Memory: Test Title" in written
-        assert "Test content here" in written
-
-    def test_promote_creates_parent_dirs(self, tmp_path):
-        """promote action creates parent directories if they don't exist."""
-        memory = _make_memory(1)
-        deep_path = tmp_path / "a" / "b" / "MEMORY.md"
-        memory.metadata["materialize_path"] = str(deep_path)
-
-        result = materialize_promote(memory)
-
-        assert result.success is True
-        assert deep_path.exists()
-
-    def test_promote_is_idempotent(self, tmp_path):
-        """Calling promote twice does not duplicate the section."""
-        memory = _make_memory(1, title="Idempotent Title", content="Content")
-        memory.metadata["materialize_path"] = str(tmp_path / "MEMORY.md")
-
-        materialize_promote(memory)
-        materialize_promote(memory)
-
-        content = (tmp_path / "MEMORY.md").read_text()
-        assert content.count("## Memory: Idempotent Title") == 1
-
-    def test_promote_with_project_resolves_path(self, tmp_path):
-        """promote with project name uses ~/.claude/projects/<project>/MEMORY.md."""
-        memory = _make_memory(1, title="Project Memory", content="Content")
-        # No materialize_path — uses project
-        with patch("open_brain.data_layer.materialize.Path"):
-            # We just verify the function doesn't crash and returns a result
-            # Real path resolution tested in integration
-            pass
-
-        # Direct test: materialize_path in metadata takes priority
-        memory.metadata["materialize_path"] = str(tmp_path / "proj" / "MEMORY.md")
-        result = materialize_promote(memory, project="myproject")
-        assert result.success is True
-
-    def test_promote_appends_to_existing_file(self, tmp_path):
-        """promote appends to existing file rather than overwriting."""
-        target = tmp_path / "MEMORY.md"
-        target.write_text("# Existing Content\n\nSome notes.\n")
-
-        memory = _make_memory(1, title="New Memory", content="New content")
         memory.metadata["materialize_path"] = str(target)
 
         result = materialize_promote(memory)
 
         assert result.success is True
-        content = target.read_text()
-        assert "# Existing Content" in content
-        assert "## Memory: New Memory" in content
+        assert result.action == "promote"
+        assert result.memory_id == 1
+        assert result.detail == PROMOTE_HANDOFF_DETAIL.format(memory_id=1)
+        assert not target.exists()
+        assert not target.parent.exists()
+
+    def test_promote_leaves_existing_materialize_path_unchanged(self, tmp_path):
+        """An existing file named by metadata.materialize_path keeps its bytes."""
+        target = tmp_path / "MEMORY.md"
+        target.write_text("# Existing Content\n")
+        memory = _make_memory(1, title="New Memory", content="New content")
+        memory.metadata["materialize_path"] = str(target)
+
+        materialize_promote(memory)
+
+        assert target.read_text() == "# Existing Content\n"
+
+    def test_promote_handoff_names_memory_and_reviewed_route(self):
+        """The handoff names the memory ID, the reviewed PR and the promotion ledger."""
+        result = materialize_promote(_make_memory(42))
+
+        assert "memory 42" in result.detail
+        assert "pull request" in result.detail
+        assert "memory-promotion.v1" in result.detail
+        assert "promote_memory_authority" in result.detail
+
+    def test_promote_does_not_touch_the_filesystem(self, tmp_path, monkeypatch):
+        """No open or mkdir happens, even for a home-relative materialize_path."""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        memory = _make_memory(3)
+        memory.metadata["materialize_path"] = "~/.claude/CLAUDE.md"
+
+        with patch("pathlib.Path.mkdir") as mkdir, patch("pathlib.Path.open") as path_open, \
+                patch("builtins.open") as builtin_open:
+            materialize_promote(memory)
+
+        mkdir.assert_not_called()
+        path_open.assert_not_called()
+        builtin_open.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_execute_triage_actions_promote_writes_nothing(self, tmp_path):
+        """The promote branch of execute_triage_actions returns the handoff only."""
+        target = tmp_path / "MEMORY.md"
+        memory = _make_memory(7, "learning", title="Task")
+        memory.metadata["materialize_path"] = str(target)
+        action = TriageAction(action="promote", memory_id=7, reason="learning",
+                              memory_type="learning", memory_title="Task")
+
+        results = await execute_triage_actions([action], {7: memory}, AsyncMock())
+
+        assert [(r.memory_id, r.action, r.success) for r in results] == [(7, "promote", True)]
+        assert results[0].detail == PROMOTE_HANDOFF_DETAIL.format(memory_id=7)
+        assert not target.exists()
+
+    def test_materialize_tool_description_documents_promote_handoff(self):
+        """The MCP tool description says promote hands off and writes no file."""
+        from open_brain.server import mcp
+
+        tool = next(t for t in mcp._tool_manager.list_tools() if t.name == "materialize_memories")
+        assert "promote→returns a handoff" in tool.description
+        assert "MEMORY.md" in tool.description
+        assert "materialize_path" in tool.description
+        assert "promote→writes" not in tool.description
 
 
 # ─── Test: materialize scaffold ───────────────────────────────────────────────
@@ -604,23 +616,6 @@ class TestPipelineDryRun:
         # Verify results have dry_run flag in summary
         assert "dry run" in triage.summary
         assert mat.processed == 1
-
-    @pytest.mark.asyncio
-    async def test_dry_run_does_not_write_files(self, tmp_path):
-        """Materialization with dry_run=True does not write to disk."""
-        memory = _make_memory(1, "learning", title="Learning Title")
-        memory.metadata["materialize_path"] = str(tmp_path / "MEMORY.md")
-
-        # Dry run via PostgresDataLayer.materialize_memories uses dry_run flag
-        # In dry_run mode, results are returned without calling execute_triage_actions
-        # We test this by ensuring the file was NOT written
-        # Simulate dry-run path: no file should be written
-        assert not (tmp_path / "MEMORY.md").exists()
-
-        # Actually call materialize_promote to confirm normal path would write
-        result = materialize_promote(memory)
-        assert result.success is True
-        assert (tmp_path / "MEMORY.md").exists()
 
 
 class TestLifecyclePipelineStaging:
