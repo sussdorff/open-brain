@@ -1111,7 +1111,7 @@ class PostgresDataLayer:
                     memories = [_row_to_memory(r) for r in rows]
 
                     # Second-pass reranking with Voyage Rerank-2.5
-                    if config.RERANK_ENABLED and memories:
+                    if config.RERANK_ENABLED and params.rerank and memories:
                         rerank_results = await _rerank_non_empty_documents(
                             query,
                             memories,
@@ -1127,17 +1127,18 @@ class PostgresDataLayer:
                     else:
                         memories = memories[:limit]
 
-                    asyncio.create_task(
-                        self._log_usage_background([m.id for m in memories], "search_hit")
-                    )
-                    # Recall-triggered decay: batch all candidates into ONE background task
-                    # to avoid N concurrent pool acquisitions causing connection contention.
-                    decay_candidates = [
-                        (m.id, m.importance, m.access_count)
-                        for m in memories
-                    ]
-                    if decay_candidates:
-                        asyncio.create_task(self._apply_recall_decay_background(decay_candidates))
+                    if params.track_retrieval:
+                        asyncio.create_task(
+                            self._log_usage_background([m.id for m in memories], "search_hit")
+                        )
+                        # Recall-triggered decay: batch all candidates into ONE background task
+                        # to avoid N concurrent pool acquisitions causing connection contention.
+                        decay_candidates = [
+                            (m.id, m.importance, m.access_count)
+                            for m in memories
+                        ]
+                        if decay_candidates:
+                            asyncio.create_task(self._apply_recall_decay_background(decay_candidates))
                     return SearchResult(results=memories, total=len(memories))
 
                 except Exception:
@@ -1210,17 +1211,18 @@ class PostgresDataLayer:
             )
 
             memories = [_row_to_memory(r) for r in rows]
-            asyncio.create_task(
-                self._log_usage_background([m.id for m in memories], "search_hit")
-            )
-            # Recall-triggered decay: batch all candidates into ONE background task
-            # to avoid N concurrent pool acquisitions causing connection contention.
-            decay_candidates = [
-                (m.id, m.importance, m.access_count)
-                for m in memories
-            ]
-            if decay_candidates:
-                asyncio.create_task(self._apply_recall_decay_background(decay_candidates))
+            if params.track_retrieval:
+                asyncio.create_task(
+                    self._log_usage_background([m.id for m in memories], "search_hit")
+                )
+                # Recall-triggered decay: batch all candidates into ONE background task
+                # to avoid N concurrent pool acquisitions causing connection contention.
+                decay_candidates = [
+                    (m.id, m.importance, m.access_count)
+                    for m in memories
+                ]
+                if decay_candidates:
+                    asyncio.create_task(self._apply_recall_decay_background(decay_candidates))
             return SearchResult(results=memories, total=count_row["total"])
 
     async def ingest_status_by_source_refs(

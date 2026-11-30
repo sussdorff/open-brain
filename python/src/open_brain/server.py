@@ -529,7 +529,9 @@ async def __IMPORTANT() -> str:  # noqa: N802
     "filePath, metadata_filter, capture_status, author, retrieval_contract (optional "
     "retrieval-contract.v1 object or {profile, work_object}), work_object (optional), "
     "include_retrieval_units (optional; when true or when retrieval_contract is set, "
-    "attach provenance-preserving retrieval units; omitted contract uses compatibility)"
+    "attach provenance-preserving retrieval units; omitted contract uses compatibility), "
+    "rerank (boolean, default true; false skips the second-pass reranker), "
+    "track_retrieval (boolean, default true; false records no search hit or recall decay)"
 )
 @logged_tool
 async def search(
@@ -549,6 +551,8 @@ async def search(
     retrieval_contract: dict | str | None = None,
     work_object: dict | None = None,
     include_retrieval_units: bool = False,
+    rerank: bool = True,
+    track_retrieval: bool = True,
 ) -> str:
     """Step 1: Hybrid memory search or browse mode."""
     dl = get_dl()
@@ -567,12 +571,17 @@ async def search(
             metadata_filter=metadata_filter,
             capture_status=capture_status,
             author=author,
+            rerank=rerank,
+            track_retrieval=track_retrieval,
         )
     )
     payload: dict[str, Any] = {
         "total": result.total,
         "results": [_memory_payload(m) for m in result.results],
     }
+    if not (rerank and track_retrieval):
+        # Confirms an opt-out; callers that rely on it fail closed against a server without it.
+        payload["side_effects"] = {"rerank": rerank, "track_retrieval": track_retrieval}
     # Additive: legacy callers keep {total, results}. Typed units are attached when
     # requested explicitly or when a retrieval contract is supplied.
     if include_retrieval_units or retrieval_contract is not None:

@@ -245,6 +245,58 @@ class TestSearchWithReranking:
         del os.environ["RERANK_ENABLED"]
 
 
+class TestReadOnlySearch:
+    """rerank=False and track_retrieval=False keep candidate text and recall state on the server."""
+
+    @pytest.mark.asyncio
+    async def test_read_only_search_skips_reranker_and_recall_writes(self):
+        os.environ["RERANK_ENABLED"] = "true"
+        import open_brain.config as config_module
+
+        config_module._config = None
+        row = {
+            "id": 1, "index_id": 1, "session_id": None, "type": "observation",
+            "title": "Test memory", "subtitle": None, "narrative": None,
+            "content": "asyncpg is fast", "metadata": {}, "priority": 0.8,
+            "stability": "stable", "access_count": 0, "last_accessed_at": None,
+            "created_at": None, "updated_at": None, "user_id": None,
+            "importance": "medium", "last_decay_at": None,
+        }
+        mock_row = MagicMock()
+        mock_row.__getitem__ = MagicMock(side_effect=lambda k: row[k])
+        mock_row.get = MagicMock(side_effect=lambda k, default=None: row.get(k, default))
+        mock_conn = AsyncMock()
+        mock_conn.fetchrow = AsyncMock(return_value={"id": 1})
+        mock_conn.fetch = AsyncMock(return_value=[mock_row])
+        mock_pool = TestSearchWithReranking()._make_mock_pool(mock_conn)
+        try:
+            with (
+                patch("open_brain.data_layer.postgres.get_pool", new_callable=AsyncMock, return_value=mock_pool),
+                patch("open_brain.data_layer.postgres.embed_query_with_usage", new_callable=AsyncMock, return_value=([0.1] * 1024, 10)),
+                patch("open_brain.data_layer.postgres.rerank", new_callable=AsyncMock, return_value=[0]) as mock_rerank,
+                patch("open_brain.data_layer.postgres.PostgresDataLayer._apply_recall_decay_background") as decay,
+                patch("asyncio.create_task") as create_task,
+            ):
+                from open_brain.data_layer.interface import SearchParams
+                from open_brain.data_layer.postgres import PostgresDataLayer
+
+                dl = PostgresDataLayer()
+                result = await dl.search(
+                    SearchParams(query="async database", project="test", limit=5, rerank=False, track_retrieval=False)
+                )
+                mock_rerank.assert_not_called()
+                decay.assert_not_called()
+                assert create_task.call_count == 1  # only the query-token usage log
+                assert [m.id for m in result.results] == [1]
+                await dl.search(SearchParams(query="async database", project="test", limit=5))
+                mock_rerank.assert_called_once()
+                decay.assert_called_once()
+                assert create_task.call_count == 4  # token log, search_hit log, recall decay
+        finally:
+            del os.environ["RERANK_ENABLED"]
+            config_module._config = None
+
+
 class TestRerankSkipsEmptyDocuments:
     """Empty-content candidates must not reach the rerank API (it 400s on them)."""
 

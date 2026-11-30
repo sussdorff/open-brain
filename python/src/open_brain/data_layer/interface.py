@@ -537,6 +537,8 @@ class SearchParams:
     metadata_filter: dict[str, str | bool] | None = None
     capture_status: str | None = None
     author: str | None = None  # filter by user_id (contributor)
+    rerank: bool = True  # False: no second-pass rerank, so no candidate text goes to the reranker
+    track_retrieval: bool = True  # False: no search_hit usage log and no recall-triggered decay
 
 
 @dataclass

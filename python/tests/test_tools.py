@@ -932,6 +932,17 @@ class TestRetrievalContractTools:
         assert "retrieval_units" not in data
 
     @pytest.mark.asyncio
+    async def test_search_read_only_opt_out_reaches_data_layer_and_is_confirmed(self, mock_dl):
+        mock_dl.search.return_value = SearchResult(results=[_make_memory(id=7)], total=1)
+        with patch("open_brain.server.get_dl", return_value=mock_dl):
+            from open_brain.server import search
+
+            data = json.loads(await search(query="identity", rerank=False, track_retrieval=False))
+        params = mock_dl.search.call_args.args[0]
+        assert params.rerank is False and params.track_retrieval is False
+        assert data["side_effects"] == {"rerank": False, "track_retrieval": False}
+
+    @pytest.mark.asyncio
     async def test_search_include_units_without_contract_uses_compatibility(self, mock_dl):
         mock_dl.search.return_value = SearchResult(
             results=[

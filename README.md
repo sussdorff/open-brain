@@ -436,6 +436,15 @@ services:
 
 The `docker-compose.service.yml` contains only the open-brain service (no Postgres) — bring your own database.
 
+## Personal Knowledge Plane (`ob-personal`)
+
+`ob-personal` runs on the host that owns personal data. It indexes allowlisted
+disk roots into a host-local SQLite FTS5 file, searches Paperless-ngx and
+OpenBrain read-only, and answers with verified verbatim citations or abstains.
+It also drafts replies in the owner's voice and never sends them. It is not
+part of the MCP server. See
+[docs/features/personal-knowledge-plane.md](docs/features/personal-knowledge-plane.md).
+
 ## Development
 
 ```bash

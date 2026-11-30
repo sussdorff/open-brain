@@ -41,6 +41,7 @@ dev = [
 
 [project.scripts]
 ob = "open_brain.cli.main:main"
+ob-personal = "open_brain.personal_plane.cli:main"
 
 [build-system]
 requires = ["hatchling"]
