@@ -8,6 +8,7 @@ never emits a fabricated citation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -18,7 +19,7 @@ from open_brain.personal_plane.authz import ConsumerPolicy, authorize
 from open_brain.personal_plane.envelope import EvidenceEnvelope, EvidenceItem
 from open_brain.personal_plane.federation import federated_retrieve
 from open_brain.personal_plane.sources import EvidenceSource
-from open_brain.personal_plane.state import CachedAnswer, PlaneState
+from open_brain.personal_plane.state import CachedAnswer, ModelInput, PlaneState
 
 LlmFn = Callable[[str], Awaitable[str]]
 RerankFn = Callable[[str, list[EvidenceItem]], Awaitable[list[EvidenceItem]]]
@@ -124,13 +125,32 @@ def verify_citations(
     return verified, rejected
 
 
+def model_input(item: EvidenceItem) -> ModelInput:
+    """What the cache records of a passage that reached the model."""
+    digest = hashlib.sha256(item.span.text.encode("utf-8")).hexdigest()
+    return ModelInput(item.source_id, item.revision, item.location, digest)
+
+
 def _still_released(cached: CachedAnswer, envelope: EvidenceEnvelope) -> bool:
-    """Every dependency is released now, and every citation at the revision it quoted."""
-    released = {item.source_id for item in envelope.items}
-    revisions = {(item.source_id, item.revision) for item in envelope.items}
-    citations = cached.payload.get("citations", [])
-    return set(cached.depends_on) <= released and all(
-        (c.get("source_id"), c.get("revision")) in revisions for c in citations
+    """Every passage that reached the model is released now, unchanged, and every citation still verifies.
+
+    An entry without per-passage evidence for each source it depends on, such
+    as one written before this evidence was recorded, is never reused.
+    """
+    recorded = set(cached.inputs)
+    if not recorded or {i.source_id for i in recorded} != set(cached.depends_on):
+        return False
+    current = {model_input(item): item for item in envelope.items}
+    if not recorded <= current.keys():
+        return False
+    spans: dict[tuple[Any, ...], list[str]] = {}
+    for key in recorded:
+        spans.setdefault((key.source_id, key.revision, key.location), []).append(current[key].span.text)
+    return all(
+        isinstance(c, dict)
+        and isinstance(c.get("quote"), str)
+        and any(c["quote"] in text for text in spans.get((c.get("source_id"), c.get("revision"), c.get("location")), []))
+        for c in cached.payload.get("citations", [])
     )
 
 
@@ -182,7 +202,8 @@ async def answer_question(
     """Retrieve, authorize, ask the model and verify every citation."""
     cache_identity = _cache_identity(consumer, sources)
     # Retrieval runs on every call: a cached answer is reused only when current
-    # access still releases what it depends on, and it reports current source status.
+    # access still releases every passage that reached the model, unchanged, and
+    # it reports current source status.
     envelope = await federated_retrieve(
         request.question, sources, consumer, state, limit_per_source=request.limit_per_source
     )
@@ -223,6 +244,6 @@ async def answer_question(
         sources=tuple(s.to_dict() for s in envelope.sources),
     )
     if request.use_cache:
-        # Every released item may have shaped the answer, cited or not.
-        state.cache_put(cache_identity, request.question, result.to_dict(), [i.source_id for i in envelope.items])
+        # Every released passage may have shaped the answer, cited or not.
+        state.cache_put(cache_identity, request.question, result.to_dict(), [model_input(i) for i in envelope.items])
     return result

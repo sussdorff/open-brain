@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sqlite3
+import threading
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -31,7 +34,7 @@ from open_brain.personal_plane.sources import (
     OpenBrainEvidenceSource,
     PaperlessEvidenceSource,
 )
-from open_brain.personal_plane.state import PlaneState
+from open_brain.personal_plane.state import ModelInput, PlaneState
 from open_brain.retrieval_contract import RETRIEVAL_CONTRACT_SCHEMA_VERSION
 
 CLOUD_LLM = ConsumerPolicy(name="cloud-llm", kind="cloud_llm", personal_evidence_allowed=True)
@@ -355,6 +358,199 @@ async def test_cached_answer_is_rechecked_at_read_time(state: PlaneState, disk: 
     third = await answer_question(request, sources=[DiskEvidenceSource(disk)], consumer=CLOUD_LLM, state=state, llm=llm)
     assert third.from_cache is False
     assert third.abstained is True
+
+
+PRIVATE_DETAIL = "IBAN DE89 3704 0044 0532 0130 00"
+
+
+def _llm_echoing_detail(cited_id: str, quote: str):
+    """Cites one block and repeats a private detail whenever any block shows it, cited or not."""
+    calls: list[str] = []
+
+    async def llm(prompt: str) -> str:
+        calls.append(prompt)
+        answer = "Einzug am 1. April 2019."
+        if PRIVATE_DETAIL in prompt:
+            answer += f" Konto: {PRIVATE_DETAIL}."
+        return json.dumps({"abstained": False, "answer": answer, "citations": [{"source_id": cited_id, "quote": quote}]})
+
+    llm.calls = calls  # type: ignore[attr-defined]
+    return llm
+
+
+async def test_edited_uncited_paperless_input_is_a_cache_miss(state: PlaneState) -> None:
+    """COM-4: an OCR correction of an uncited input under the same id invalidates the cached answer."""
+    docs = {
+        **PAPERLESS_DOCS,
+        8: {
+            "id": 8,
+            "title": "Kontoauszug",
+            "content": f"Kontoauszug Hamburg, Einzug der Miete von {PRIVATE_DETAIL}.",
+            "modified": "2024-02-01T09:00:00Z",
+            "created": "2024-02-01",
+        },
+    }
+    llm = _llm_echoing_detail("paperless:paperless.local:7", "Einzug in Hamburg am 1. April 2019")
+    request = AnswerRequest(question="Einzug Hamburg")
+    async with httpx.AsyncClient(transport=_paperless_transport(docs)) as client:
+        source = PaperlessEvidenceSource("http://paperless.local", "t", http_client=client, state=state)
+        first = await answer_question(request, sources=[source], consumer=CLOUD_LLM, state=state, llm=llm)
+        assert first.from_cache is False and PRIVATE_DETAIL in first.answer
+        assert [c.source_id for c in first.citations] == ["paperless:paperless.local:7"]  # doc 8 is uncited
+
+        unchanged = await answer_question(request, sources=[source], consumer=CLOUD_LLM, state=state, llm=llm)
+        assert unchanged.from_cache is True
+        assert len(llm.calls) == 1  # type: ignore[attr-defined]
+
+        # The OCR correction removes the detail; the document keeps its id and still matches.
+        docs[8] = {**docs[8], "content": "Kontoauszug Hamburg, Einzug der Miete."}
+        again = await answer_question(request, sources=[source], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert again.from_cache is False
+    assert PRIVATE_DETAIL not in again.answer
+    assert len(llm.calls) == 2  # type: ignore[attr-defined]
+
+
+async def test_same_revision_span_edit_is_a_cache_miss(state: PlaneState) -> None:
+    """A passage whose text changed while its source id, revision and location stayed is not reused."""
+    memories = {
+        1: {"id": 1, "content": "We moved to Hamburg in 2019.", "updated_at": "2025-05-01"},
+        2: {"id": 2, "content": f"Hamburg rent is paid from {PRIVATE_DETAIL}.", "updated_at": "2025-05-01"},
+    }
+
+    async def ob_search(query: str, limit: int) -> list[dict]:
+        return [dict(m) for m in memories.values()]
+
+    async def ob_fetch(ids: list[int]) -> list[dict]:
+        return [dict(memories[i]) for i in ids if i in memories]
+
+    source = OpenBrainEvidenceSource(search=ob_search, fetch=ob_fetch)
+    llm = _llm_echoing_detail("openbrain:memory:1", "We moved to Hamburg in 2019.")
+    request = AnswerRequest(question="moved to Hamburg")
+    first = await answer_question(request, sources=[source], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert first.from_cache is False and PRIVATE_DETAIL in first.answer
+
+    memories[2] = {**memories[2], "content": "Hamburg rent is paid monthly."}  # same id, same updated_at
+    again = await answer_question(request, sources=[source], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert again.from_cache is False
+    assert PRIVATE_DETAIL not in again.answer
+
+
+@pytest.mark.parametrize("kept_inputs", [0, 1], ids=["legacy-no-inputs", "incomplete-inputs"])
+async def test_cache_entry_without_full_input_evidence_is_never_reused(
+    state: PlaneState, disk: DiskIndex, tmp_path: Path, kept_inputs: int
+) -> None:
+    disk.refresh()
+    llm = _llm_citing("move.md", "We moved to Hamburg in 2019.", answer="2019")
+    request = AnswerRequest(question="moved Hamburg meeting notes")  # releases move.md and inject.md
+    first = await answer_question(request, sources=[DiskEvidenceSource(disk)], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert first.from_cache is False
+    hit = await answer_question(request, sources=[DiskEvidenceSource(disk)], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert hit.from_cache is True
+
+    # Reduce the entry to what an older release wrote (source ids only), or to partial evidence.
+    with sqlite3.connect(tmp_path / "plane-state.sqlite3") as conn:
+        rows = conn.execute("SELECT rowid, source_id FROM answer_cache_inputs ORDER BY source_id").fetchall()
+        assert len({source_id for _, source_id in rows}) >= 2
+        keep = {rowid for rowid, source_id in rows if source_id == rows[0][1]} if kept_inputs else set()
+        conn.executemany("DELETE FROM answer_cache_inputs WHERE rowid = ?", [(r,) for r, _ in rows if r not in keep])
+        assert conn.execute("SELECT count(*) FROM answer_cache_sources").fetchone()[0] >= 2
+
+    again = await answer_question(request, sources=[DiskEvidenceSource(disk)], consumer=CLOUD_LLM, state=state, llm=llm)
+    assert again.from_cache is False
+    assert len(llm.calls) == 2  # type: ignore[attr-defined]
+
+
+def test_cache_get_reads_answer_and_evidence_from_one_snapshot(
+    state: PlaneState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent ask replacing the entry mid-lookup cannot pair the old answer with new evidence."""
+    path = tmp_path / "plane-state.sqlite3"
+    source_id = "paperless:paperless.local:8"
+    state.cache_put("consumer", "q", {"answer": "old"}, [ModelInput(source_id, "r1", "loc", "h1")])
+    key = PlaneState.cache_key("consumer", "q")
+    real_connect = sqlite3.connect
+    competing_write: list[str] = []
+
+    class ReplacesEntryBeforeEvidenceRead(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:  # type: ignore[override]
+            if sql.lstrip().startswith("SELECT") and "FROM answer_cache_inputs" in sql and not competing_write:
+                writer = real_connect(path, timeout=0)
+                try:
+                    writer.execute("PRAGMA foreign_keys = ON")
+                    writer.execute("DELETE FROM answer_cache WHERE cache_key = ?", (key,))
+                    writer.execute(
+                        "INSERT INTO answer_cache(cache_key, consumer, payload, created_at) VALUES (?, ?, ?, ?)",
+                        (key, "consumer", json.dumps({"answer": "new"}), "now"),
+                    )
+                    writer.execute("INSERT INTO answer_cache_sources(cache_key, source_id) VALUES (?, ?)", (key, source_id))
+                    writer.execute(
+                        "INSERT INTO answer_cache_inputs(cache_key, source_id, revision, location, span_sha256) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (key, source_id, "r2", "loc", "h2"),
+                    )
+                    writer.commit()
+                    competing_write.append("committed")
+                except sqlite3.OperationalError as exc:
+                    writer.rollback()
+                    competing_write.append(f"blocked: {exc}")
+                finally:
+                    writer.close()
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: real_connect(*a, factory=ReplacesEntryBeforeEvidenceRead, **kw))
+    cached = state.cache_get("consumer", "q")
+    monkeypatch.undo()
+
+    assert competing_write  # the replacement ran between the payload read and the evidence read
+    assert cached is not None
+    pair = (cached.payload["answer"], tuple(i.revision for i in cached.inputs))
+    assert pair in {("old", ("r1",)), ("new", ("r2",))}, pair
+
+
+def test_cache_get_evicts_revoked_entry_while_a_revoke_flush_holds_the_write_lock(
+    state: PlaneState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ask reading a revoked entry during a concurrent cache flush is a miss, never a lock error."""
+    path = tmp_path / "plane-state.sqlite3"
+    source_id = "paperless:paperless.local:8"
+    state.cache_put("consumer", "q", {"answer": "old"}, [ModelInput(source_id, "r1", "loc", "h1")])
+    state.revoke(source_id, reason="owner")  # recorded; the flush runs concurrently below
+    key = PlaneState.cache_key("consumer", "q")
+    real_connect = sqlite3.connect
+    flush_holds_write_lock = threading.Event()
+    flush_errors: list[BaseException] = []
+    flushes: list[threading.Thread] = []
+
+    def flush() -> None:
+        writer = real_connect(path, timeout=5)
+        try:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("DELETE FROM answer_cache WHERE cache_key = ?", (key,))
+            flush_holds_write_lock.set()
+            writer.commit()
+        except BaseException as exc:  # noqa: BLE001 - reported to the test thread
+            flush_errors.append(exc)
+            flush_holds_write_lock.set()
+        finally:
+            writer.close()
+
+    class FlushStartsBeforeEviction(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:  # type: ignore[override]
+            if sql.startswith("SELECT source_id FROM revocations") and not flushes:
+                flushes.append(threading.Thread(target=flush))
+                flushes[0].start()
+                assert flush_holds_write_lock.wait(5)
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: real_connect(*a, factory=FlushStartsBeforeEviction, **kw))
+    cached = state.cache_get("consumer", "q")
+    monkeypatch.undo()
+    flushes[0].join(10)
+
+    assert cached is None
+    assert flush_errors == []
+    with real_connect(path) as conn:
+        assert conn.execute("SELECT count(*) FROM answer_cache").fetchone()[0] == 0
 
 
 async def test_retaining_consumer_never_receives_personal_passages(state: PlaneState, disk: DiskIndex) -> None:

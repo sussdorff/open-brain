@@ -117,9 +117,21 @@ count in the envelope.
   revocation, purges the disk index, flushes every cached answer whose model
   input contained it (cited or not) and the recorded Paperless snapshots, then
   verifies that no local copy is left. Cached answers are also re-checked when
-  read: retrieval runs on every `ask`, and a cached answer is reused only when
-  current access still releases every passage it depends on and every cited
-  revision, and it then reports the current source status and snapshot age.
+  read. A cached answer records, for every passage that reached the model,
+  cited or not, its source id, revision, location and a SHA-256 hash of its
+  verbatim span. Retrieval runs on every `ask`, and a cached answer is reused
+  only when each recorded passage appears unchanged (same id, revision,
+  location and span hash) among the passages current access releases and
+  each cited quote is still verbatim in its passage; it then reports the
+  current source status and snapshot age. An edit of any passage is a cache
+  miss once current retrieval returns the edited text: a Paperless OCR
+  correction or an OpenBrain memory edit at the next `ask`, a disk file edit
+  only after the next `index` run, because disk search reads the stored
+  chunks. A cache read takes the answer and its evidence from one SQLite
+  snapshot, so a concurrent `ask` that replaces the entry cannot pair an old
+  answer with new evidence. An entry that lacks this
+  evidence for any source it depends on, such as one written by an earlier
+  release, is never reused.
   Entries are also keyed by the consumer policy and the disk policy (roots,
   host and personal-repo opt-ins). A cache hit saves only the model call; `ask --no-cache` neither reads nor writes the cache. Paperless and
   OpenBrain fetches refuse a revoked id. Revocation cannot recall text already

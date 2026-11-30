@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS answer_cache_sources (
     source_id TEXT NOT NULL,
     PRIMARY KEY (cache_key, source_id)
 );
+CREATE TABLE IF NOT EXISTS answer_cache_inputs (
+    cache_key TEXT NOT NULL REFERENCES answer_cache(cache_key) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    location TEXT NOT NULL,
+    span_sha256 TEXT NOT NULL,
+    PRIMARY KEY (cache_key, source_id, revision, location, span_sha256)
+);
 CREATE TABLE IF NOT EXISTS snapshots (
     source_id TEXT NOT NULL,
     revision TEXT NOT NULL,
@@ -53,9 +61,20 @@ def matches(entry: str, source_id: str) -> bool:
 
 
 @dataclass(frozen=True)
+class ModelInput:
+    """One passage that reached the model: its source, revision, location and a hash of its verbatim span."""
+
+    source_id: str
+    revision: str
+    location: str
+    span_sha256: str
+
+
+@dataclass(frozen=True)
 class CachedAnswer:
     payload: dict[str, Any]
     depends_on: tuple[str, ...]
+    inputs: tuple[ModelInput, ...]
 
 
 class PlaneState:
@@ -107,8 +126,10 @@ class PlaneState:
         normalized = " ".join(question.lower().split())
         return hashlib.sha256(f"{consumer_key}\x00{normalized}".encode()).hexdigest()
 
-    def cache_put(self, consumer_key: str, question: str, payload: dict[str, Any], depends_on: list[str]) -> None:
-        """Cache an answer with every source id whose text reached the model."""
+    def cache_put(
+        self, consumer_key: str, question: str, payload: dict[str, Any], inputs: Sequence[ModelInput]
+    ) -> None:
+        """Cache an answer with every passage that reached the model, cited or not."""
         key = self.cache_key(consumer_key, question)
         with self._connect() as conn:
             conn.execute("DELETE FROM answer_cache WHERE cache_key = ?", (key,))
@@ -118,24 +139,42 @@ class PlaneState:
             )
             conn.executemany(
                 "INSERT OR IGNORE INTO answer_cache_sources(cache_key, source_id) VALUES (?, ?)",
-                [(key, source_id) for source_id in dict.fromkeys(depends_on)],
+                [(key, source_id) for source_id in dict.fromkeys(i.source_id for i in inputs)],
+            )
+            conn.executemany(
+                "INSERT OR IGNORE INTO answer_cache_inputs(cache_key, source_id, revision, location, span_sha256) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(key, i.source_id, i.revision, i.location, i.span_sha256) for i in inputs],
             )
 
     def cache_get(self, consumer_key: str, question: str) -> CachedAnswer | None:
         """Return a cached answer only when none of the sources it depends on is revoked now."""
         key = self.cache_key(consumer_key, question)
         with self._connect() as conn:
+            # One read transaction: the payload and its evidence come from the same
+            # snapshot, so a concurrent cache_put cannot pair an old answer with new rows.
+            conn.execute("BEGIN")
             row = conn.execute("SELECT payload FROM answer_cache WHERE cache_key = ?", (key,)).fetchone()
             if row is None:
                 return None
             depends_on = tuple(
                 r[0] for r in conn.execute("SELECT source_id FROM answer_cache_sources WHERE cache_key = ?", (key,))
             )
+            inputs = tuple(
+                ModelInput(*r)
+                for r in conn.execute(
+                    "SELECT source_id, revision, location, span_sha256 FROM answer_cache_inputs WHERE cache_key = ?",
+                    (key,),
+                )
+            )
             entries = [r[0] for r in conn.execute("SELECT source_id FROM revocations")]
             if any(matches(entry, source_id) for entry in entries for source_id in depends_on):
+                # End the read snapshot before the eviction write: upgrading it while a
+                # concurrent revoke flush holds the write lock fails as "database is locked".
+                conn.commit()
                 conn.execute("DELETE FROM answer_cache WHERE cache_key = ?", (key,))
                 return None
-        return CachedAnswer(payload=json.loads(row[0]), depends_on=depends_on)
+        return CachedAnswer(payload=json.loads(row[0]), depends_on=depends_on, inputs=inputs)
 
     def cache_flush(self, entry: str) -> int:
         """Delete every cached answer that depends on a source the entry covers."""
